@@ -194,6 +194,15 @@ export function parseMarket(text: string): Market | undefined {
     const player = cleanName(t.replace(/anytime\s*(td|touchdown)s?(\s*scorer)?/i, ''));
     if (player) return { kind: 'player', player, stat: 'anyTd', line: 1 };
   }
+  // Caesars and others: "Ja'Marr Chase Player to Score a Touchdown",
+  // "Chase To Score A TD", "Chase - To Score 1+ Touchdowns".
+  const toScore =
+    /\b(?:player\s+)?to\s+score\s+(?:an?\s+|1\+?\s+|(\d+)\+?\s+|(two|three)\s+or\s+more\s+)?(?:td|touchdown)s?\b/i.exec(t);
+  if (toScore) {
+    const n = toScore[1] ? Number(toScore[1]) : toScore[2] ? (toScore[2].toLowerCase() === 'two' ? 2 : 3) : 1;
+    const player = cleanName(t.replace(toScore[0], ' '));
+    if (player) return { kind: 'player', player, stat: 'anyTd', line: n };
+  }
 
   // "Chiefs PK" / "Chiefs pick'em": a spread of zero.
   const pk = /^(.*?[a-z].*?)\s+(pk|pick'?em)\b/i.exec(t);

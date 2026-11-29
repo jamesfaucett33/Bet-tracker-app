@@ -1286,8 +1286,10 @@ export function betPhase(bet: Bet, legGames?: (LiveGame | undefined)[]): BetPhas
   // it can't settle itself, so it needs your call.
   if (found.length && found.every((g) => g.state === 'post')) return 'settle';
   if (found.some((g) => g.state === 'post')) return 'live';
-  // No game found at all, well after the bet date: it isn't coming.
-  if (!found.length && daysOld > 16) return 'settle';
+  // No game found at all, well after the bet date: it isn't coming. A ticket
+  // the app can't grade anyway (a special like "First Sunday Six") asks sooner.
+  const gradeable = betMarkets(bet).some((m) => m.market);
+  if (!found.length && daysOld > (gradeable ? 16 : 3)) return 'settle';
   return 'upcoming';
 }
 
