@@ -9,9 +9,35 @@ function localISO(d: Date): string {
   return `${d.getFullYear()}-${m}-${day}`;
 }
 
-/** The day a ticket was decided (falls back to the day it was placed). */
+/** Words that mark a bet decided over a season, not one game. */
+export const SEASON_LONG =
+  /\b(to win (the )?(afc|nfc|al|nl|east|west|north|south|division|conference|super bowl|world series|stanley cup|nba finals|championship|title|pennant)|win totals?|regular season|season (wins|total)|mvp|roy|opoy|dpoy|award|to make (the )?playoffs|futures?|outright|first sunday six)\b/i;
+
+/** About when a ticket's last game ended (kickoff + 3.5 h), when its games are known. */
+function gameEnd(b: Bet): number | undefined {
+  const starts = [b.game?.startsAt, ...(b.legs?.map((l) => l.game?.startsAt) ?? [])].filter(
+    (t): t is number => !!t,
+  );
+  return starts.length ? Math.max(...starts) + 3.5 * 3600_000 : undefined;
+}
+
+/**
+ * The day a ticket was decided: its game day, even when it was settled later
+ * (by you, or by the app catching up); otherwise the day it was settled, or
+ * the day it was placed.
+ */
 export function settledDay(b: Bet): string {
-  return b.settledAt ? localISO(new Date(b.settledAt)) : b.date;
+  if (!b.settledAt) return b.date;
+  const end = gameEnd(b);
+  if (end && b.settledAt - end > 12 * 3600_000) return localISO(new Date(end));
+  // No game on record: a game bet settled days after it was placed belongs to
+  // the day it was placed (season-long bets keep the day they were settled).
+  const settled = localISO(new Date(b.settledAt));
+  if (!end && b.betType !== 'Future' && !SEASON_LONG.test(`${b.pick} ${b.legs?.map((l) => l.pick).join(' ') ?? ''}`)) {
+    const [y, m, d] = b.date.split('-').map(Number);
+    if (b.settledAt - new Date(y, m - 1, d).getTime() > 4 * 864e5) return b.date;
+  }
+  return settled;
 }
 
 export function daysAgoISO(n: number): string {

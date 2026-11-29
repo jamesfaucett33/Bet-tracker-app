@@ -94,6 +94,8 @@ export interface GameRef {
   away: string; // team names as printed, e.g. "Green Bay Packers"
   home: string;
   eventId?: string; // ESPN event id once matched
+  /** Kickoff time (ms) of that game, once matched. */
+  startsAt?: number;
 }
 
 export interface ParlayLeg {

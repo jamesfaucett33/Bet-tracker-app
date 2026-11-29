@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 import { betChance, legChance } from './chance';
 import { betGame, betMarkets, legGame } from './markets';
 import { americanToDecimal, decimalToAmerican, isValidAmerican } from './odds';
+import { SEASON_LONG } from './recap';
 import { useStore } from './store';
 import { TEAMS_BY_LEAGUE, LEAGUES } from './teamThemes';
 import { Bet, GameRef, LegResult, Market, PlayerStat } from './types';
@@ -1232,11 +1233,24 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
               );
               if (legs.some((l, i) => l !== latest.legs![i])) fixed = { ...latest, legs };
             }
+            // Remember each game's kickoff, so the ticket files under its game day.
+            if (fixed.legs?.length && fixed.legs.some((l, i) => l.game && !l.game.startsAt && legGames[i]?.startsAt))
+              fixed = {
+                ...fixed,
+                legs: fixed.legs.map((l, i) =>
+                  l.game && !l.game.startsAt && legGames[i]?.startsAt ? { ...l, game: { ...l.game, startsAt: legGames[i]!.startsAt } } : l,
+                ),
+              };
+            else if (!fixed.legs?.length && legGames[0]?.startsAt && !fixed.game?.startsAt)
+              fixed = {
+                ...fixed,
+                game: { ...(fixed.game ?? pinRefs[0]!), eventId: legGames[0]!.eventId, startsAt: legGames[0]!.startsAt },
+              };
             if (relocated.size && fixed.legs?.length)
               fixed = {
                 ...fixed,
                 legs: fixed.legs.map((l, i) =>
-                  relocated.has(i) ? { ...l, game: { ...pinRefs[i]!, eventId: found[i]! } } : l,
+                  relocated.has(i) ? { ...l, game: { ...pinRefs[i]!, eventId: found[i]!, startsAt: legGames[i]?.startsAt } } : l,
                 ),
               };
             // The app graded this one itself: grade it again from the final
@@ -1289,13 +1303,15 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
             const legs = latest.legs.map((l, i) => {
               let leg = l;
               if (found[i] && pinRefs[i] && (!l.game?.eventId || relocated.has(i)))
-                leg = { ...leg, game: { ...pinRefs[i]!, eventId: found[i]! } };
+                leg = { ...leg, game: { ...pinRefs[i]!, eventId: found[i]!, startsAt: legGames[i]?.startsAt } };
+              else if (leg.game?.eventId && !leg.game.startsAt && legGames[i]?.startsAt)
+                leg = { ...leg, game: { ...leg.game, startsAt: legGames[i]!.startsAt } };
               if (results[i] && l.result !== results[i]) leg = { ...leg, result: results[i] };
               return leg;
             });
             if (legs.some((l, i) => l !== latest.legs![i])) updated = { ...latest, legs };
           } else if (found[0] && pinRefs[0] && !latest.game?.eventId) {
-            updated = { ...latest, game: { ...pinRefs[0]!, eventId: found[0] } };
+            updated = { ...latest, game: { ...pinRefs[0]!, eventId: found[0], startsAt: legGames[0]?.startsAt } };
           }
           const decision = autoSettle(latest, legGames);
           if (decision && 'status' in decision) {
@@ -1432,10 +1448,6 @@ export function useBetLive(bet: Bet) {
  * - 'past' once it's won, lost or pushed.
  */
 export type BetPhase = 'upcoming' | 'live' | 'settle' | 'past';
-/** Words that mark a bet decided over a season, not one game. */
-const SEASON_LONG =
-  /\b(to win (the )?(afc|nfc|al|nl|east|west|north|south|division|conference|super bowl|world series|stanley cup|nba finals|championship|title|pennant)|win totals?|regular season|season (wins|total)|mvp|roy|opoy|dpoy|award|to make (the )?playoffs|futures?|outright|first sunday six)\b/i;
-
 export function betPhase(bet: Bet, legGames?: (LiveGame | undefined)[]): BetPhase {
   if (bet.status !== 'pending') return 'past';
   // Futures stay open until the day they're decided, then ask to be settled.
@@ -1589,11 +1601,11 @@ export async function gradeIfFinished(bet: Bet): Promise<{ bet: Bet; note?: stri
       next.legs = bet.legs.map((l, i) => ({
         ...l,
         ...(ids[i] && refs[i] && !l.game?.eventId
-          ? { game: { league: refs[i]!.league, away: games[i]?.away.name ?? refs[i]!.away, home: games[i]?.home.name ?? refs[i]!.home, eventId: ids[i]! } }
+          ? { game: { league: refs[i]!.league, away: games[i]?.away.name ?? refs[i]!.away, home: games[i]?.home.name ?? refs[i]!.home, eventId: ids[i]!, startsAt: games[i]?.startsAt } }
           : {}),
         ...(results[i] ? { result: results[i] } : {}),
       }));
-    else if (ids[0] && refs[0] && !bet.game?.eventId) next.game = { ...refs[0], eventId: ids[0] };
+    else if (ids[0] && refs[0] && !bet.game?.eventId) next.game = { ...refs[0], eventId: ids[0], startsAt: games[0]?.startsAt };
     const decision = autoSettle(next, games);
     if (decision && 'status' in decision) {
       const when = decidedAt(games);
