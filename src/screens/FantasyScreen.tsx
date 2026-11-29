@@ -167,7 +167,14 @@ export function FantasyScreen() {
       {error ? <Text style={styles.stale}>⚠️ {error.message} Showing the last scores.</Text> : null}
 
       {mine ? (
-        <MatchupCard week={week} us={mine.home.teamId === cfg.teamId ? mine.home : mine.away} them={mine.home.teamId === cfg.teamId ? mine.away : mine.home} onBet={onBet} />
+        <MatchupCard
+          week={week}
+          us={mine.home.teamId === cfg.teamId ? mine.home : mine.away}
+          them={mine.home.teamId === cfg.teamId ? mine.away : mine.home}
+          onBet={onBet}
+          startOpen
+          mine
+        />
       ) : (
         <Card>
           <Text style={styles.errText}>No matchup for your team this week (bye week or playoffs).</Text>
@@ -176,7 +183,7 @@ export function FantasyScreen() {
 
       {others.length ? <SectionTitle>Around the league</SectionTitle> : null}
       {others.map((m) => (
-        <MiniMatchup key={m.id} week={week} a={m.away} b={m.home} />
+        <MatchupCard key={m.id} week={week} us={m.away} them={m.home} onBet={onBet} />
       ))}
 
       <SectionTitle>Standings</SectionTitle>
@@ -205,12 +212,18 @@ function MatchupCard({
   us,
   them,
   onBet,
+  startOpen = false,
+  mine = false,
 }: {
   week: FantasyWeek;
   us: FantasySide;
   them: FantasySide;
   onBet: (p: FantasyPlayer) => boolean;
+  startOpen?: boolean;
+  mine?: boolean;
 }) {
+  // Tap the score to show or hide the lineups.
+  const [open, setOpen] = useState(startOpen);
   const p = winChance(us, them);
   const me = week.teams[us.teamId];
   const opp = week.teams[them.teamId];
@@ -218,7 +231,12 @@ function MatchupCard({
   // Open the bench when one of your benched players is on a bet.
   const [bench, setBench] = useState(() => us.bench.some(onBet));
   return (
-    <Card style={{ padding: 0, overflow: 'hidden' }}>
+    <Card style={[{ padding: 0, overflow: 'hidden' }, mine && { borderColor: colors.accent }]}>
+      <Pressable
+        onPress={() => setOpen((v) => !v)}
+        accessibilityRole="button"
+        accessibilityLabel={open ? 'Hide lineups' : 'Show lineups'}
+      >
       <View style={styles.score}>
         <Side name={me?.name} rec={me} side={us} lead={us.pts >= them.pts} />
         <Text style={styles.vs}>VS</Text>
@@ -231,6 +249,12 @@ function MatchupCard({
         </View>
         <Text style={styles.wpText}>{Math.round((1 - p) * 100)}%</Text>
       </View>
+      <Text style={styles.toggle}>
+        {open ? 'Hide lineups ▴' : `Show lineups ▾${[...us.starters, ...us.bench, ...them.starters, ...them.bench].some(onBet) ? '  🎟️' : ''}`}
+      </Text>
+      </Pressable>
+      {open ? (
+      <>
       {Array.from({ length: rows }, (_, i) => {
         const a = us.starters[i];
         const b = them.starters[i];
@@ -258,6 +282,8 @@ function MatchupCard({
             );
           })
         : null}
+      </>
+      ) : null}
     </Card>
   );
 }
@@ -311,27 +337,6 @@ function PlayerCell({ p, onBet, right }: { p?: FantasyPlayer; onBet: boolean; ri
       </View>
       <Text style={styles.pPts}>{pts1(p.pts)}</Text>
     </View>
-  );
-}
-
-function MiniMatchup({ week, a, b }: { week: FantasyWeek; a: FantasySide; b: FantasySide }) {
-  const p = winChance(a, b);
-  const row = (s: FantasySide, other: FantasySide) => (
-    <View style={styles.miniRow}>
-      <Text style={[styles.miniName, s.pts > other.pts && { color: colors.text, fontWeight: '800' }]} numberOfLines={1}>
-        {week.teams[s.teamId]?.name ?? 'Team'}
-      </Text>
-      <Text style={[styles.miniPts, s.pts > other.pts && { color: colors.accent }]}>{pts1(s.pts)}</Text>
-    </View>
-  );
-  return (
-    <Card style={{ paddingVertical: space.sm }}>
-      {row(a, b)}
-      {row(b, a)}
-      <Text style={styles.miniWp}>
-        Win chance {Math.round(p * 100)}% · {Math.round((1 - p) * 100)}%
-      </Text>
-    </Card>
   );
 }
 
@@ -525,6 +530,7 @@ const styles = StyleSheet.create({
     padding: space.md,
     marginBottom: space.sm,
   },
+  toggle: { color: colors.accent, fontSize: 14, fontWeight: '800', textAlign: 'center', paddingBottom: space.md },
   benchBtn: { alignItems: 'center', paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: colors.border + '55' },
   howTitle: { color: colors.text, fontSize: 16, fontWeight: '900', marginBottom: space.sm },
   step: { flexDirection: 'row', gap: space.sm, marginBottom: space.sm },
