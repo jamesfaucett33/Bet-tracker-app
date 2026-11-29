@@ -40,6 +40,7 @@ export async function readSlip(
       return { bets: await scanInCloud(image), qr, usedAI: true, usedCloud: true };
     } catch (e) {
       if (!(e instanceof ScanError) || !e.code) throw e; // a real read problem
+      if (e.code === 'retake') throw e; // ask for a new photo (read by the best model)
       if (e.code === 'limit')
         throw new ScanError(
           "You're out of bet uploads this month. Upgrade or grab an upload pack, or enter the bet manually.",

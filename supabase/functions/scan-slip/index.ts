@@ -18,6 +18,34 @@ const FIRST_MONTH_DAYS = 30;
 const scanWindow = function scanWindow(planScans,createdAtMs,nowMs,firstMonthScans,firstMonthDays){const firstEnd=createdAtMs+firstMonthDays*864e5;if(nowMs<firstEnd){return{startMs:createdAtMs,resetsMs:firstEnd,limit:Math.max(firstMonthScans,planScans),firstMonth:true}}const now=new Date(nowMs);const monthStart=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1);const nextMonth=Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1);return{startMs:Math.max(monthStart,firstEnd),resetsMs:nextMonth,limit:planScans,firstMonth:false}};
 
 const MODEL = "claude-opus-5-5";
+// Reading chain (cheapest first). See docs/PRICING.md.
+const HAIKU = 'claude-haiku-5-5';
+const SONNET = 'claude-sonnet-5-5';
+const OPUS = MODEL;
+
+/** A read we trust enough to show: every bet has a pick, a wager and a price, and parlays have legs. */
+function readLooksGood(text: string, stop: string): boolean {
+  if (stop !== 'end_turn') return false;
+  let raw: { bets?: Array<Record<string, unknown>> };
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  const bets = raw.bets ?? [];
+  if (!bets.length) return false;
+  return bets.every((b) => {
+    const pick = String(b.pick ?? '').trim();
+    const stake = Number(b.stake);
+    const odds = Number(b.odds);
+    const toWin = Number(b.to_win);
+    const legs = Array.isArray(b.legs) ? (b.legs as Array<Record<string, unknown>>) : [];
+    if (!pick || !(stake > 0)) return false;
+    if (!(Math.abs(odds) >= 100) && !(toWin > 0)) return false;
+    if (/parlay|teaser/i.test(String(b.bet_type ?? '')) && legs.length < 2) return false;
+    return legs.every((l) => String(l.pick ?? '').trim().length >= 3);
+  });
+}
 
 // $ per million tokens [input, output], used to log each scan's cost.
 const PRICES: Record<string, [number, number]> = {
@@ -32,6 +60,12 @@ const PRICES: Record<string, [number, number]> = {
 // Public project values (the same ones shipped in the app).
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? 'https://zielynjbewfhoerigbzm.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_0QBt8O7HJwK4IaMurrxX3w_t9ISCUhE';
+// Server-only client (Supabase provides this secret to every function): used to
+// give back an upload when a read fails and to check one-time retake tokens.
+const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+const admin = SERVICE_KEY
+  ? createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } })
+  : null;
 
 const SYSTEM_PROMPT = "You read photos and screenshots of sports betting slips (printed retail tickets, sportsbook app screenshots, bet history pages) and extract each bet on them for a personal bet-tracking app.\n\nHow to fill each field (when something isn't on the slip, use \"\" for text, 0 for numbers and \"none\" for choices; never guess):\n- sport: the league, using a short common name such as NFL, NBA, MLB, NHL, NCAAF, NCAAB, Soccer, UFC, Tennis, Golf. Infer it from team or player names when the slip only says \"Football\" or \"Basketball\" (e.g. Packers at Rams is NFL). Use \"Other\" if you can't tell.\n- bet_type: Parlay for any multi-leg bet, including same game parlays; Teaser for teasers; Spread, Moneyline or Total for single game lines; Prop for player or game props; Future for futures; Other if none fit.\n- pick: a short human-readable summary of the bet. For a single bet, the selection with its line (e.g. \"Chiefs -3.5 vs Bills\"). For a parlay, name the game(s) and leg count (e.g. \"3-leg SGP: Packers @ Rams\").\n- odds: the bet's total American odds as an integer (e.g. -110, 550 for +550). If only decimal or fractional odds are shown, convert them. Use 0 if no odds are visible.\n- stake: the amount wagered in dollars (ticket cost / risk / wager). 0 if not visible.\n- to_win: the profit if it wins (not including the stake), in dollars. 0 if not visible. If only the total payout is shown, subtract the stake.\n- sportsbook: the operator's brand name (e.g. Caesars, DraftKings, FanDuel), not the casino or venue. \"\" if unknown.\n- placed_date: the date the bet was placed as YYYY-MM-DD, or the event date if no placement date is shown. \"\" if no date is visible.\n- status: won, lost or push only if the slip clearly shows the bet was settled that way (e.g. \"Won\", \"Paid\", \"Lost\", a green check on every leg); otherwise pending.\n- legs: for a parlay or teaser, one entry per leg with the selection (e.g. \"Matthew Stafford 250+ passing + rushing yds\") and that leg's American odds, or 0 when the slip doesn't show per-leg odds, plus that leg's game as away_team / home_team (full team names; important for multi-game parlays where each leg is a different game). Empty for single bets.\n- ticket_id: the ticket or bet ID if printed, else \"\".\n- away_team / home_team: full team names of the game when one game is shown (e.g. \"Green Bay Packers\" at \"Los Angeles Rams\"); \"A at B\" or \"A @ B\" means A is away. \"\" for multi-game parlays or futures.\n- market (on each leg, and on the bet itself for single bets; kind \"none\" on parlays): how the outcome is graded.\n  kind \"player\" for player props with player (full name), stat and line: \"250+\" means line 250; \"over 249.5\" means line 250. For an under prop set side \"under\" and line to the printed number (e.g. 249.5); otherwise side \"over\". Stats: passYds, rushYds, recYds, receptions, passRushYds, rushRecYds, passTd, anyTd (anytime TD = line 1), fgMade, points, rebounds, assists, threes, pra, passCompletions, passAttempts, rushAttempts (carries), interceptions (thrown), steals, blocks, sacks, tackles (tackles + assists), soloTackles, kickingPoints, ptsReb, ptsAst, rebAst, stealsBlocks, turnovers, goals (hockey; anytime goalscorer = line 1), shotsOnGoal, saves, blockedShots. Hockey points and assists use points / assists. Baseball props are kind \"other\".\n  kind \"moneyline\" with team; kind \"spread\" with team and line (e.g. -3.5); kind \"total\" with side over/under and line for game totals (for a team total also set team, and keep \"Team Total\" in the pick text); kind \"other\" if none fit, including first-half / quarter / period bets, first or last TD scorer, longest plays, double-doubles and race-to markets (keep their wording in the pick text). Unused fields are \"\", 0 or \"none\".\n\nWhen the image shows more than one ticket or slip, return one bet per ticket. Each leg belongs only to the ticket it is printed on (between that ticket's header / ticket number and its cost and payout lines): never move, swap or merge legs between tickets, and each ticket's legs must match its own leg count (\"2-leg\", \"3-leg\"), odds, stake and payout. If you can't tell which ticket a leg belongs to, say so in problem instead of guessing.\n\nCopy numbers exactly as printed; never invent odds, amounts or dates that aren't on the image. If the image contains no bet slip, return an empty bets list and say what you see in problem; otherwise problem is \"\".";
 
@@ -98,10 +132,12 @@ Deno.serve(async (req) => {
 
   let image = '';
   let today = '';
+  let retakeToken = '';
   try {
     const body = await req.json();
     image = String(body.image ?? '');
     today = String(body.today ?? '').slice(0, 10);
+    retakeToken = String(body.retake_token ?? '');
   } catch {
     return json({ error: 'bad_request', message: 'Expected JSON with an image.' }, 400);
   }
@@ -114,11 +150,17 @@ Deno.serve(async (req) => {
 
   // Reserve this upload BEFORE reading, then re-check, so many scans sent at
   // once can't slip past the limit (each one counts the others' reservations).
-  const reserve = await db.from('scan_usage').insert({
-    ...(hasPaidFrom ? { paid_from: paidFrom } : {}),
-    cost_usd: 0.00001,
-  });
+  const reserve = await db
+    .from('scan_usage')
+    .insert({ ...(hasPaidFrom ? { paid_from: paidFrom } : {}), cost_usd: 0.00001 })
+    .select('id')
+    .single();
   if (reserve.error) return json({ error: 'usage', message: reserve.error.message }, 500);
+  const reservationId: string = reserve.data.id;
+  // Give the upload back (the read failed, or we're asking for a retake).
+  const refund = async () => {
+    if (admin) await admin.from('scan_usage').delete().eq('id', reservationId);
+  };
   if (paidFrom === 'plan') {
     let again = db.from('scan_usage').select('id', { count: 'exact', head: true }).gte('created_at', since);
     if (hasPaidFrom) again = again.eq('paid_from', 'plan');
@@ -134,49 +176,103 @@ Deno.serve(async (req) => {
   }
   const anthropic = new Anthropic({ apiKey });
 
-  let msg;
-  try {
-    msg = await anthropic.beta.messages.create({
-      model: MODEL,
-      max_tokens: 16000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
-      system: SYSTEM_PROMPT,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
-            { type: 'text', text: `Extract the bets from this slip. Today is ${today}.` },
-          ],
-        },
-      ],
+  // Cheapest first: Haiku, then Sonnet if Haiku's read doesn't check out. If
+  // both fail, ask for a retake; the retake (with its one-time token) goes
+  // straight to Opus, the best reader.
+  let useOpus = false;
+  if (retakeToken && admin) {
+    const { data: t } = await admin
+      .from('scan_retakes')
+      .select('id, created_at, used_at')
+      .eq('id', retakeToken)
+      .eq('user_id', user.id)
+      .maybeSingle();
+    if (t && !t.used_at && Date.now() - Date.parse(t.created_at) < 30 * 60 * 1000) {
+      await admin.from('scan_retakes').update({ used_at: new Date().toISOString() }).eq('id', t.id);
+      useOpus = true;
+    }
+  }
+  const chain = useOpus ? [OPUS] : [HAIKU, SONNET];
+
+  let totalCost = 0;
+  let last: { text: string; stop: string; model: string } | null = null;
+  for (const model of chain) {
+    let msg;
+    try {
+      const request = {
+        model,
+        max_tokens: 16000,
+        output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
+        system: SYSTEM_PROMPT,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
+              { type: 'text', text: `Extract the bets from this slip. Today is ${today}.` },
+            ],
+          },
+        ],
+      };
+      // Haiku has no server-side refusal fallback; Sonnet and Opus do.
+      msg =
+        model === HAIKU
+          ? await anthropic.messages.create(request)
+          : await anthropic.beta.messages.create({
+              ...request,
+              betas: ['server-side-fallback-2026-07-01'],
+              fallbacks: 'default',
+            });
+    } catch (e) {
+      if (model !== chain[chain.length - 1]) continue; // try the next reader
+      await refund();
+      const status = e instanceof Anthropic.APIError ? e.status ?? 502 : 502;
+      const message = e instanceof Error ? e.message : 'Scanning failed';
+      return json({ error: 'upstream', status, message }, 502);
+    }
+
+    // What this read cost (input incl. cache tokens + output).
+    const u = msg.usage ?? {};
+    const inputTokens =
+      (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
+    const outputTokens = u.output_tokens ?? 0;
+    const [inPrice, outPrice] = PRICES[msg.model] ?? PRICES[model] ?? [5, 25];
+    const cost = Math.max(0.00001, (inputTokens * inPrice + outputTokens * outPrice) / 1_000_000);
+    totalCost += cost;
+    await db.from('scan_costs').insert({
+      cost_usd: cost,
+      input_tokens: inputTokens,
+      output_tokens: outputTokens,
+      model: msg.model,
     });
-  } catch (e) {
-    const status = e instanceof Anthropic.APIError ? e.status ?? 502 : 502;
-    const message = e instanceof Error ? e.message : 'Scanning failed';
-    return json({ error: 'upstream', status, message }, 502);
+
+    const text = msg.content
+      .map((b: { type: string; text?: string }) => (b.type === 'text' ? b.text ?? '' : ''))
+      .join('')
+      .trim();
+    last = { text, stop: msg.stop_reason ?? '', model: msg.model };
+    if (readLooksGood(text, last.stop)) {
+      return json({ text, stop_reason: last.stop, plan, paid_from: paidFrom, cost: totalCost, model: msg.model });
+    }
   }
 
-  // Log what this scan cost (input incl. cache tokens + output).
-  const u = msg.usage ?? {};
-  const inputTokens =
-    (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
-  const outputTokens = u.output_tokens ?? 0;
-  const [inPrice, outPrice] = PRICES[msg.model] ?? PRICES[MODEL] ?? [5, 25];
-  const cost = Math.max(0.00001, (inputTokens * inPrice + outputTokens * outPrice) / 1_000_000);
-  // What the read actually cost (the reservation above counts the upload).
-  await db.from('scan_costs').insert({
-    cost_usd: cost,
-    input_tokens: inputTokens,
-    output_tokens: outputTokens,
-    model: msg.model,
-  });
-
-  const text = msg.content
-    .map((b: { type: string; text?: string }) => (b.type === 'text' ? b.text ?? '' : ''))
-    .join('')
-    .trim();
-  return json({ text, stop_reason: msg.stop_reason, plan, paid_from: paidFrom, cost });
+  // The retake (Opus) is the last word: return its read either way.
+  if (useOpus && last) {
+    return json({ text: last.text, stop_reason: last.stop, plan, paid_from: paidFrom, cost: totalCost, model: last.model });
+  }
+  // Haiku and Sonnet couldn't read it cleanly: give the upload back and ask for a retake.
+  await refund();
+  let token = '';
+  if (admin) {
+    const { data: t } = await admin.from('scan_retakes').insert({ user_id: user.id }).select('id').single();
+    token = t?.id ?? '';
+  }
+  return json(
+    {
+      error: 'retake',
+      retake_token: token,
+      message: "We couldn't read that clearly. Retake the photo flat, in good light, or pick a clearer screenshot.",
+    },
+    422,
+  );
 });

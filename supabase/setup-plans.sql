@@ -70,3 +70,14 @@ drop policy if exists "add own costs" on public.scan_costs;
 create policy "add own costs" on public.scan_costs
   for insert with check (auth.uid() = user_id);
 grant insert on public.scan_costs to authenticated;
+
+-- One-time retake tokens: when the cheap readers can't read a slip, the app
+-- asks for a retake, and that retake is read by the best model. Server only
+-- (no policies: people can't create or reuse tokens themselves).
+create table if not exists public.scan_retakes (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users on delete cascade,
+  created_at timestamptz not null default now(),
+  used_at timestamptz
+);
+alter table public.scan_retakes enable row level security;

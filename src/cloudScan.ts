@@ -88,11 +88,16 @@ export async function fetchScanStatus(): Promise<ScanStatus | null> {
 
 const STAFF_SCANS = 100000;
 
+/** Set when the server asked for a retake: the next scan goes to the best reader. */
+let retakeToken: string | null = null;
+
 export async function scanInCloud(image: string): Promise<ScannedBet[]> {
   const sb = getCloudClient();
   if (!sb) throw new ScanError('Cloud scanning is not set up.');
+  const token = retakeToken;
+  retakeToken = null;
   const { data, error } = await sb.functions.invoke('scan-slip', {
-    body: { image, today: todayISO() },
+    body: { image, today: todayISO(), ...(token ? { retake_token: token } : {}) },
   });
   if (error) {
     let body: { error?: string; message?: string } = {};
@@ -104,6 +109,14 @@ export async function scanInCloud(image: string): Promise<ScannedBet[]> {
       }
     }
     if (body.error === 'limit') throw new ScanError("You've used this month's bet uploads.", 'limit');
+    if (body.error === 'retake') {
+      retakeToken = (body as { retake_token?: string }).retake_token || null;
+      throw new ScanError(
+        body.message ||
+          "We couldn't read that clearly. Retake the photo flat, in good light, or pick a clearer screenshot.",
+        'retake',
+      );
+    }
     if (body.error === 'auth') throw new ScanError('Sign in to scan with AI.', 'auth');
     throw new ScanError(body.message || 'AI scanning is unavailable right now.', 'unavailable');
   }

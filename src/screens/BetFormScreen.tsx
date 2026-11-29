@@ -422,10 +422,16 @@ export function BetFormScreen({
               : 'Slip read on your phone. Double-check every field — sign in (Profile) for free bet uploads.',
       );
     } catch (e) {
-      notify(
-        'Scan failed',
-        e instanceof ScanError || e instanceof Error ? e.message : 'Something went wrong.',
-      );
+      if (e instanceof ScanError && e.code === 'retake')
+        notify(
+          "Let's try that one again",
+          `${e.message} Your upload wasn't used, and the next try goes to our best reader.`,
+        );
+      else
+        notify(
+          'Scan failed',
+          e instanceof ScanError || e instanceof Error ? e.message : 'Something went wrong.',
+        );
     } finally {
       setScanning(false);
     }

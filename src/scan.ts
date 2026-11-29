@@ -150,7 +150,7 @@ export class ScanError extends Error {
   constructor(
     message: string,
     /** 'limit' = free AI scans used up; 'auth' / 'unavailable' = cloud problems. */
-    public code?: 'limit' | 'auth' | 'unavailable',
+    public code?: 'limit' | 'auth' | 'unavailable' | 'retake',
   ) {
     super(message);
   }

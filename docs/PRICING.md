@@ -40,6 +40,13 @@ month. Beta: up to $0.50 a month per tester while `BETA_SCANS` is 50.
 2.8¢, Pro 2.6¢, All-Pro 1.9¢, MVP 1.5¢. The scanner must cost under 1.5¢ an
 upload for every plan to stay profitable in the worst case.
 
+## How a slip is read (cheapest first)
+1. **Haiku 5.5** reads it (well under 1¢).
+2. If Haiku's read doesn't check out (missing wager, price or legs, or cut off), **Sonnet 5.5** tries (~1.8¢).
+3. If that fails too, the upload is given back and the app asks for a **retake**.
+4. The retake (one-time token) is read by **Opus 5.5**, the best reader (~3.7¢).
+Each read's real cost and model are logged in `scan_costs`, so the mix can be checked against real tickets.
+
 ## Before launch
 - **Get the cost under 1.5¢.** The scanner currently runs on a large model
   (2–4¢ an upload), which would lose money on full-use MVP / All-Pro yearly
