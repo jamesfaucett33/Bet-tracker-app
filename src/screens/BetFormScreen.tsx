@@ -53,6 +53,8 @@ interface BatchItem {
   ready?: Bet;
   /** A finished ticket the app couldn't decide: what to check. */
   gradeNote?: string;
+  /** You chose to save it even though it looks like a ticket already saved. */
+  allowDupe?: boolean;
 }
 
 /** Grades a finished ticket before it's saved; gives up after a few seconds. */
@@ -265,7 +267,7 @@ export function BetFormScreen({
     return mentions ? { league: gameRef.league, away: gameRef.away, home: gameRef.home } : undefined;
   };
 
-  const save = async (quiet = false): Promise<boolean> => {
+  const save = async (quiet = false, allowDupe = false): Promise<boolean> => {
     setSubmitted(true);
     if (!valid) return false;
     // Same-game parlay: every original leg is on one game, so an edited leg is too.
@@ -354,10 +356,15 @@ export function BetFormScreen({
       }
     } else if (bet?.dateGuessed) next.dateGuessed = true;
     if (!bet && guessedDate && date === guessedDate) next.dateGuessed = true;
-    // The same ticket can never be logged twice.
-    const dupe = findDuplicate(next, bets, bet?.id);
+    // The same ticket isn't saved twice unless you say so.
+    const dupe = allowDupe ? null : findDuplicate(next, bets, bet?.id);
     if (dupe) {
-      notify('Already logged', duplicateMessage(dupe));
+      confirm(
+        'Already logged',
+        `${duplicateMessage(dupe)}\n\nSave it again anyway?`,
+        () => void save(quiet, true),
+        'Save anyway',
+      );
       return false;
     }
     // Games already over: grade it now, so it goes in as won / lost / push.
@@ -568,7 +575,7 @@ export function BetFormScreen({
         incomplete++;
         continue;
       }
-      if (findDuplicate(b, [...bets, ...kept])) {
+      if (!item.allowDupe && findDuplicate(b, [...bets, ...kept])) {
         dupes++;
         continue;
       }
@@ -639,6 +646,10 @@ export function BetFormScreen({
     batch.items.forEach((it, idx) => {
       const b = it.ready;
       if (!b) return;
+      if (it.allowDupe) {
+        batchBets.push(b);
+        return;
+      }
       if (findDuplicate(b, bets)) dupeNote.set(idx, 'Already in your bets — won’t be saved');
       else {
         const j = batchBets.findIndex((x) => sameTicket(x, b));
@@ -720,6 +731,29 @@ export function BetFormScreen({
               >
                 <Text style={styles.batchPhoto}>Photo {item.photo}</Text>
                 {dupe ? <Text style={styles.batchDupe}>🚫 {dupe}</Text> : null}
+                {dupe || item.allowDupe ? (
+                  <Pressable
+                    onPress={() =>
+                      setBatch((cur) =>
+                        cur
+                          ? {
+                              ...cur,
+                              items: cur.items.map((x, j) => (j === i ? { ...x, allowDupe: !x.allowDupe } : x)),
+                            }
+                          : cur,
+                      )
+                    }
+                    accessibilityRole="button"
+                    style={styles.dupeBtn}
+                  >
+                    <Text style={styles.dupeBtnText}>
+                      {item.allowDupe ? '↩︎ Don’t save the copy' : '➕ Save it anyway'}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                {item.allowDupe ? (
+                  <Text style={styles.batchMeta}>Will be saved as another copy.</Text>
+                ) : null}
                 {item.bet ? (
                   <>
                     <Text style={styles.batchTitle}>
@@ -1378,6 +1412,16 @@ const styles = StyleSheet.create({
   },
   submitCount: { color: colors.text, fontSize: 20, fontWeight: '900' },
   submitSub: { color: colors.textDim, fontSize: 14, marginTop: 4 },
+  dupeBtn: {
+    alignSelf: 'flex-start',
+    borderWidth: 1.5,
+    borderColor: colors.accent,
+    borderRadius: radius.md,
+    paddingHorizontal: space.md,
+    paddingVertical: 6,
+    marginVertical: 6,
+  },
+  dupeBtnText: { color: colors.accent, fontSize: 14, fontWeight: '800' },
   batchResult: { fontSize: 15, fontWeight: '900', marginTop: 6 },
   scanning: {
     flexDirection: 'row',
