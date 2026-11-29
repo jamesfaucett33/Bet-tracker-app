@@ -122,6 +122,8 @@ export interface Bet {
   odds: number; // American odds, e.g. -110 or +150
   stake: number; // dollars
   book: string;
+  /** When `book` is a casino: the sportsbook company that runs it (e.g. Caesars), for its grading rules. */
+  operator?: string;
   status: BetStatus;
   notes?: string;
   legs?: ParlayLeg[];

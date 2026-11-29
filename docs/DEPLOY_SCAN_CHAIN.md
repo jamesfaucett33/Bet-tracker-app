@@ -1,5 +1,7 @@
 # Turn on the cheaper slip reader (Haiku → Sonnet → retake → Opus)
 
+> Also included in this redeploy: retail tickets are logged under the **casino** printed on them (e.g. Spokane Tribe Casino), with the sportsbook company (e.g. Caesars) kept for its grading rules.
+
 **For Claude on James's computer** (browser, logged in to Supabase). About 5 minutes.
 
 1. **Supabase → SQL Editor → New query:** paste all of `supabase/setup-plans.sql` (GitHub → Raw) and **Run**. It's safe to re-run; it adds the `scan_retakes` table. Confirm **Success**.

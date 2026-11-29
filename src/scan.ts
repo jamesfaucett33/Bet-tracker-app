@@ -33,6 +33,8 @@ export interface ScannedBet {
   /** Profit if it wins, exactly as printed on the slip. */
   toWin?: number | null;
   book: string;
+  /** The sportsbook company behind a casino ticket (its grading rules apply). */
+  operator?: string;
   date: string;
   /** No date on the slip: today's date was filled in. */
   dateGuessed?: boolean;
@@ -145,6 +147,8 @@ interface RawBet {
   stake: number | null;
   to_win: number | null;
   sportsbook: string | null;
+  /** Casino / location printed on a retail ticket. */
+  venue?: string | null;
   placed_date: string | null;
   status: string;
   legs: RawLeg[];
@@ -327,7 +331,9 @@ function normalize(b: RawBet): ScannedBet {
     odds,
     stake: b.stake !== null && b.stake > 0 ? Math.round(b.stake * 100) / 100 : null,
     toWin: b.to_win !== null && b.to_win > 0 ? Math.round(b.to_win * 100) / 100 : null,
-    book: b.sportsbook?.trim() ?? '',
+    // Retail tickets are logged under the casino; the operator is kept for its rules.
+    book: b.venue?.trim() || b.sportsbook?.trim() || '',
+    ...(b.venue?.trim() && b.sportsbook?.trim() ? { operator: b.sportsbook.trim() } : {}),
     date,
     status,
     legs: (b.legs ?? []).map((l, i) => ({

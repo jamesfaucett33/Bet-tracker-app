@@ -889,7 +889,7 @@ export function autoSettle(bet: Bet, legGames: (LiveGame | undefined)[]): Settle
     // leg for a player who didn't play but voids the ticket for any other void.
     const ids = legGames.map((g) => g?.eventId);
     const sameGame = ids.every((id) => id && id === ids[0]);
-    const book = (bet.book ?? '').toLowerCase();
+    const book = (bet.operator || bet.book || '').toLowerCase();
     if (sameGame) {
       if (/betmgm|\bmgm\b|espn|thescore/.test(book)) return { status: 'push' };
       if (/draft\s*kings|^dk$/.test(book) && pushedNotDnp.length) return { status: 'push' };

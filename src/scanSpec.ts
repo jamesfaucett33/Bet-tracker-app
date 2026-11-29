@@ -19,6 +19,7 @@ How to fill each field (when something isn't on the slip, use "" for text, 0 for
 - stake: the amount wagered in dollars (ticket cost / risk / wager). 0 if not visible.
 - to_win: the profit if it wins (not including the stake), in dollars. 0 if not visible. If only the total payout is shown, subtract the stake.
 - sportsbook: the operator's brand name (e.g. Caesars, DraftKings, FanDuel), not the casino or venue. "" if unknown.
+- venue: for a printed retail ticket, the casino or location printed on it (e.g. "Spokane Tribe Casino"); "" for app or online bets, or if none is printed.
 - placed_date: the date the bet was placed as YYYY-MM-DD, or the event date if no placement date is shown. "" if no date is visible.
 - status: won, lost or push only if the slip clearly shows the bet was settled that way (e.g. "Won", "Paid", "Lost", a green check on every leg); otherwise pending.
 - legs: for a parlay or teaser, one entry per leg with the selection (e.g. "Matthew Stafford 250+ passing + rushing yds") and that leg's American odds, or 0 when the slip doesn't show per-leg odds, plus that leg's game as away_team / home_team (full team names; important for multi-game parlays where each leg is a different game). Empty for single bets.
@@ -66,6 +67,7 @@ export const SCHEMA = {
           'stake',
           'to_win',
           'sportsbook',
+          'venue',
           'placed_date',
           'status',
           'legs',
@@ -82,6 +84,7 @@ export const SCHEMA = {
           stake: { type: 'number' },
           to_win: { type: 'number' },
           sportsbook: { type: 'string' },
+          venue: { type: 'string' },
           placed_date: { type: 'string' },
           status: { type: 'string', enum: ['pending', 'won', 'lost', 'push'] },
           legs: {

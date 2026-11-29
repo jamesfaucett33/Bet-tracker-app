@@ -81,6 +81,7 @@ function scannedToBet(sb: ScannedBet): Bet | null {
     // or (when the slip doesn't show one) the amount at the ticket's odds.
     toWin: sb.toWin ?? Math.round(potentialProfit(sb.stake, sb.odds) * 100) / 100,
     book: sb.book,
+    ...(sb.operator ? { operator: sb.operator } : {}),
     status: sb.status,
     notes: sb.notes || undefined,
     legs: sb.legs.length ? sb.legs : undefined,
@@ -166,6 +167,7 @@ export function BetFormScreen({
   const [gameRef, setGameRef] = useState<GameRef | undefined>(bet?.game);
   const [scannedMarket, setScannedMarket] = useState<Market | undefined>(undefined);
   const [scannedPick, setScannedPick] = useState('');
+  const [scannedOperator, setScannedOperator] = useState<string | undefined>(undefined);
   // Date the scan filled in because the slip showed none (cleared if you pick one).
   const [guessedDate, setGuessedDate] = useState<string | null>(null);
   const [trackerUrl, setTrackerUrl] = useState<string | undefined>(bet?.trackerUrl);
@@ -320,6 +322,7 @@ export function BetFormScreen({
       // Fixed at save: printed amount, else the leg math, else the ticket's odds.
       toWin: printedToWin ?? exactLegsToWin ?? Math.round(potentialProfit(stakeNum, oddsNum) * 100) / 100,
       book: book.trim(),
+      ...((bet?.operator ?? scannedOperator) ? { operator: bet?.operator ?? scannedOperator } : {}),
       status,
       ...(bet?.settledBy && status === bet.status ? { settledBy: bet.settledBy } : {}),
       notes: notes.trim() || undefined,
@@ -404,6 +407,7 @@ export function BetFormScreen({
     setStake(sb.stake === null ? '' : String(sb.stake));
     setToWinInput(sb.toWin ? sb.toWin.toFixed(2) : '');
     setBook(sb.book); // blank if unreadable, never a leftover default
+    setScannedOperator(sb.operator);
     setDate(sb.date);
     setGuessedDate(sb.dateGuessed ? sb.date : null);
     setStatus(sb.status);
