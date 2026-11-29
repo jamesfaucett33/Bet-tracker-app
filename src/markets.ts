@@ -155,7 +155,7 @@ export function parseMarket(text: string): Market | undefined {
       .replace(lineMatch[0], ' ')
       .replace(STAT_PATTERNS.find(([, s]) => s === stat)![0], ' ')
       .replace(/\s[-–·]\s|\s+/g, ' ')
-      .replace(/\b(alt(ernate)?|player|to record|or more|made)\b/gi, ' ')
+      .replace(/\b(alt(ernate)?|player|to record|to score|anytime|or more|made)\b/gi, ' ')
       .replace(/[()\[\]:,]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();

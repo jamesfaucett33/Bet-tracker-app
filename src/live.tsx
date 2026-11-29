@@ -580,7 +580,15 @@ function statValue(stats: Record<string, Record<string, string>> | undefined, st
     case 'passTd':
       return g('passing', 'TD');
     case 'anyTd':
-      return g('rushing', 'TD') + g('receiving', 'TD');
+      // Scoring touchdowns: rushing, receiving, defensive (pick-six, fumble
+      // return) and kick / punt returns. A QB's passing TDs don't count.
+      return (
+        g('rushing', 'TD') +
+        g('receiving', 'TD') +
+        Math.max(g('defensive', 'TD'), g('interceptions', 'TD')) +
+        g('kickReturns', 'TD') +
+        g('puntReturns', 'TD')
+      );
     case 'fgMade':
       return g('kicking', 'FG');
     case 'points':
@@ -829,6 +837,7 @@ export function autoSettle(bet: Bet, legGames: (LiveGame | undefined)[]): Settle
   let ungradeable = false;
   let noStats: string | null = null;
   const pushed: number[] = [];
+  const pushedNotDnp: number[] = []; // landed on the number (not a player who sat out)
   legs.forEach((l, i) => {
     const game = legGames[i];
     if (l.market?.kind === 'void') {
@@ -859,7 +868,10 @@ export function autoSettle(bet: Bet, legGames: (LiveGame | undefined)[]): Settle
       noStats = l.market.player;
     else if (p.state === 'unknown') ungradeable = true;
     else if (p.state === 'miss') missed = true;
-    else if (p.state === 'push') pushed.push(i);
+    else if (p.state === 'push') {
+      pushed.push(i);
+      if (!p.dnp) pushedNotDnp.push(i);
+    }
   });
   if (missed) return { status: 'lost' }; // one leg lost: the parlay is dead
   if (!allFinal) return null;
@@ -871,6 +883,18 @@ export function autoSettle(bet: Bet, legGames: (LiveGame | undefined)[]): Settle
   if (ungradeable)
     return { review: "Final — some legs can't be graded automatically. Mark it Won or Lost." };
   if (pushed.length === legs.length) return { status: 'push' };
+  if (pushed.length && legs.length > 1) {
+    // Same-game parlays follow each book's own rule (docs/GRADING_RULES.md):
+    // BetMGM and ESPN BET / theScore void the whole ticket; DraftKings drops a
+    // leg for a player who didn't play but voids the ticket for any other void.
+    const ids = legGames.map((g) => g?.eventId);
+    const sameGame = ids.every((id) => id && id === ids[0]);
+    const book = (bet.book ?? '').toLowerCase();
+    if (sameGame) {
+      if (/betmgm|\bmgm\b|espn|thescore/.test(book)) return { status: 'push' };
+      if (/draft\s*kings|^dk$/.test(book) && pushedNotDnp.length) return { status: 'push' };
+    }
+  }
   if (pushed.length) {
     // Books drop a pushed leg and pay the rest at the remaining legs' odds.
     const rest = (bet.legs ?? []).filter((_, i) => !pushed.includes(i)).map((l) => l.odds);
