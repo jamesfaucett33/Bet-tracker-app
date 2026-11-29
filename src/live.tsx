@@ -50,6 +50,8 @@ export interface Play {
 
 export interface LiveGame {
   eventId: string;
+  /** Kickoff time (ms), when ESPN gives it. */
+  startsAt?: number;
   state: 'pre' | 'in' | 'post';
   detail: string; // "5:29 - 2nd", "Final", "Thu 5:15 PM"
   home: TeamScore;
@@ -510,6 +512,7 @@ export async function fetchLiveGame(league: string, eventId: string): Promise<Li
 
   return {
     eventId,
+    startsAt: Date.parse(comp?.date ?? '') || undefined,
     state: state(status),
     detail: status.shortDetail ?? status.detail ?? '',
     home,
@@ -829,6 +832,17 @@ export type SettleDecision =
  * (books usually void legs for players who didn't play), as is any leg the app
  * can't grade.
  */
+/**
+ * When a ticket was decided: about when its last game ended (kickoff + 3.5
+ * hours, never later than now), so a ticket graded after the fact lands on
+ * its game day, not the day the app got to it.
+ */
+export function decidedAt(legGames: (LiveGame | undefined)[]): number | undefined {
+  const starts = legGames.filter((g) => g?.state === 'post' && g.startsAt).map((g) => g!.startsAt!);
+  if (!starts.length) return undefined;
+  return Math.min(Date.now(), Math.max(...starts) + 3.5 * 3600_000);
+}
+
 export function autoSettle(bet: Bet, legGames: (LiveGame | undefined)[]): SettleDecision {
   if (bet.status !== 'pending' || !legGames.some(Boolean)) return null;
   const legs = betMarkets(bet);
@@ -1147,6 +1161,15 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
                     : {}),
                 };
             }
+            // Graded on a later day than the game: file it under the game day.
+            const when = decidedAt(legGames);
+            if (
+              latest.settledBy === 'auto' &&
+              fixed.status !== 'pending' &&
+              when &&
+              Math.abs((fixed.settledAt ?? 0) - when) > 12 * 3600_000
+            )
+              fixed = { ...fixed, settledAt: when };
             if (fixed !== latest) saveBet(fixed);
             continue;
           }
@@ -1171,10 +1194,12 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           }
           const decision = autoSettle(latest, legGames);
           if (decision && 'status' in decision) {
+            const when = decidedAt(legGames);
             updated = {
               ...(updated ?? latest),
               status: decision.status,
               settledBy: 'auto',
+              ...(when ? { settledAt: when } : {}),
               ...(decision.toWin
                 ? {
                     toWin: decision.toWin,
@@ -1221,6 +1246,15 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     .filter((b) => b.status === 'pending' && isFastestTdBet(b))
     .map((b) => b.id)
     .join(',');
+  // Graded on the wrong day before this fix: move to its Sunday.
+  useEffect(() => {
+    for (const b of bets) {
+      if (b.settledBy !== 'auto' || b.status === 'pending' || !isFastestTdBet(b)) continue;
+      const when = fastestTdDecidedAt(b);
+      if (Math.abs((b.settledAt ?? 0) - when) > 12 * 3600_000) saveBet({ ...b, settledAt: when });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bets]);
   useEffect(() => {
     if (!fastestKey) return;
     let cancelled = false;
@@ -1228,7 +1262,8 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       for (const b of betsRef.current.filter((x) => x.status === 'pending' && isFastestTdBet(x))) {
         const d = await settleFastestTd(b).catch(() => null);
         if (cancelled) return;
-        if (d && 'status' in d) saveBet({ ...b, status: d.status, settledBy: 'auto' });
+        if (d && 'status' in d)
+          saveBet({ ...b, status: d.status, settledBy: 'auto', settledAt: fastestTdDecidedAt(b) });
       }
     })();
     return () => {
@@ -1307,10 +1342,8 @@ export function betPhase(bet: Bet, legGames?: (LiveGame | undefined)[]): BetPhas
   // it can't settle itself, so it needs your call.
   if (found.length && found.every((g) => g.state === 'post')) return 'settle';
   if (found.some((g) => g.state === 'post')) return 'live';
-  // No game found at all, well after the bet date: it isn't coming. A ticket
-  // the app can't grade anyway (a special like "First Sunday Six") asks sooner.
-  const gradeable = betMarkets(bet).some((m) => m.market);
-  if (!found.length && daysOld > (gradeable ? 16 : 3)) return 'settle';
+  // No game found at all, well after the bet date: it isn't coming.
+  if (!found.length && daysOld > 16) return 'settle';
   return 'upcoming';
 }
 
@@ -1405,7 +1438,8 @@ export async function gradeIfFinished(bet: Bet): Promise<{ bet: Bet; note?: stri
   if (bet.status !== 'pending' || bet.betType === 'Future') return { bet };
   if (isFastestTdBet(bet)) {
     const d = await settleFastestTd(bet).catch(() => null);
-    if (d && 'status' in d) return { bet: { ...bet, status: d.status, settledBy: 'auto' } };
+    if (d && 'status' in d)
+      return { bet: { ...bet, status: d.status, settledBy: 'auto', settledAt: fastestTdDecidedAt(bet) } };
     return { bet, note: d && 'review' in d ? d.review : undefined };
   }
   const refs = betLegRefs(bet);
@@ -1437,10 +1471,12 @@ export async function gradeIfFinished(bet: Bet): Promise<{ bet: Bet; note?: stri
     else if (ids[0] && refs[0] && !bet.game?.eventId) next.game = { ...refs[0], eventId: ids[0] };
     const decision = autoSettle(next, games);
     if (decision && 'status' in decision) {
+      const when = decidedAt(games);
       next = {
         ...next,
         status: decision.status,
         settledBy: 'auto',
+        ...(when ? { settledAt: when } : {}),
         ...(decision.toWin
           ? {
               toWin: decision.toWin,
@@ -1539,4 +1575,10 @@ export async function settleFastestTd(bet: Bet): Promise<SettleDecision> {
   if (result.scorers.length > 1)
     return { review: `Final — two touchdowns tied for fastest: ${result.text}. Check how the book paid it.` };
   return { status: nameIn(new Set(result.scorers.map(norm)), player) ? 'won' : 'lost' };
+}
+
+/** Sunday night (8 pm local) of a "First Sunday Six" ticket: when it was decided. */
+export function fastestTdDecidedAt(bet: Bet): number {
+  const [y, m, d] = sundayOf(bet.date).split('-').map(Number);
+  return Math.min(Date.now(), new Date(y, m - 1, d, 20).getTime());
 }

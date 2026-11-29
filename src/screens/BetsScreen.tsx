@@ -284,7 +284,6 @@ export function BetsScreen({ onEditBet }: { onEditBet: (bet: Bet) => void }) {
                 title={`✍️ Needs your call (${toSettle.length})`}
                 bets={toSettle}
                 showGameLines
-                startOpen
                 onEditBet={onEditBet}
               />
               <Text style={styles.note}>
