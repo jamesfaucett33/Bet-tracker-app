@@ -1,6 +1,6 @@
 # BetKeyper: handoff for a new AI
 
-Read this first. It's the complete picture of the project as of **Nov 29, 2026**, written so any Claude (or other AI) can pick up the work. The owner is **James Faucett** (not a developer: explain in plain words, no code talk).
+Read this first. It's the complete picture of the project as of **Nov 29, 2026 (evening)**, written so any Claude (or other AI) can pick up the work. The owner is **James Faucett** (not a developer: explain in plain words, no code talk).
 
 ---
 
@@ -62,14 +62,29 @@ A free app that tracks sports bets people placed at any sportsbook (it never tak
 ## 4. What's live now
 Everything in `docs/SESSION_NOTES.md` "Live now", plus (latest): account required with Create account / Sign in tabs and Show password; "＋ Add bet" pill; Bet details opens the ticket view with an Edit bet button; same-game live slips listed on the Live page; the on-phone reader is **off** (every upload goes to Claude so wrong tickets are never saved); header corner always shows uploads left + Upgrade.
 
-## 5. The urgent item right now
-The server reader `scan-slip` **is deployed** (the first version, which reads every slip with Opus at about 3.7¢ each).
-The **cheaper reader chain** (Haiku first, then Sonnet, and if both fail it asks for a retake that goes to Opus, with the upload refunded) is written and pushed, but **not deployed on Supabase yet**. James declined to give this session a Supabase token, so deploy it from his computer by following `docs/DEPLOY_SCAN_CHAIN.md`:
-1. Re-run `supabase/setup-plans.sql`.
-2. Redeploy `scan-slip`.
-3. Rescan the 4 test tickets and check `scan_costs` to see which model read each one.
+## 5. Status as of Nov 29, 2026 (latest session) — READ THIS FIRST
 
-After that, stop using any key saved on a device (`docs/TODO.md`).
+**Blocked on ONE thing: a Supabase deploy (needs James's Supabase login).** This cloud session has no Supabase access, no Chrome tools, and no Remote Control link to James's computer (James declined giving a Supabase token here; that's fine). Do it with a Claude that runs ON his computer (desktop app / Claude in Chrome), or turn on Remote Control (Claude desktop app → Settings → Claude Code → Remote Control) so a session can run commands there. Steps, project `zielynjbewfhoerigbzm`:
+1. Edge Functions → Deploy a new function → Via Editor → name `espn-fantasy` → paste `supabase/functions/espn-fantasy/index.ts` → Deploy (no secrets). Needed for PRIVATE ESPN leagues in the Fantasy tab (James's league is private and he can't make it public).
+2. SQL Editor → run `supabase/setup-plans.sql` (adds `scan_retakes`; safe to re-run).
+3. Edge Functions → `scan-slip` → replace code with `supabase/functions/scan-slip/index.ts` → Deploy. Turns on: cheaper reader chain (Haiku → Sonnet → retake → Opus), casino names on retail tickets (venue → book, Caesars kept as `operator`), official player spellings.
+Then: James connects Fantasy (🏈 tab → league ID + "My league is private" → espn_s2 + SWID from Game Day HQ's config.json on his PC), and rescans a few slips; check `scan_costs` for which model read each.
+
+**Shipped in this session (all live on GitHub Pages):**
+- Grading accuracy: each-quarter props; game names in picks stripped; player not found never graded a miss; players matched to the right game (searches that day's games when a leg was pinned to the wrong game); first-initial required for last-name matches (Josh Allen ≠ Cyrus Allen); misread names tolerated (Mumfield → Mumpfield).
+- Didn't-play = VOID from ESPN's official game-day inactives (sports.core.api.espn.com roster `didNotPlay`); active with 0 stats = 0; hurt mid-game graded normally.
+- Book rules (docs/GRADING_RULES.md, researched): defensive/return TDs count for anytime TD; per-book SGP void handling (BetMGM / ESPN BET void whole SGP; DraftKings drops a DNP leg, voids SGP on other voids; others drop the leg).
+- Caesars wording "Player to Score a Touchdown / 2+"; "First Sunday Six" graded (player with the fastest TD of that Sunday, most time left on the clock).
+- Uploads: grade-before-save for finished games; Submit N bets summary; Cancel upload; 25-photo cap; 3 photos read at a time; joke screen while reading; ESPN-roster spelling fix at upload; slip-math check (payout vs odds, parlay legs vs total) flags misreads; duplicates allowed on purpose ("Save it anyway"); duplicate check tolerates 1–2 misread ticket digits.
+- Dates: results file under their game day (kickoff saved on legs), whoever settles them; Riding/Could win = Live + Upcoming only; game bets with no game found ask after 3 days, season-long bets after 16.
+- Past tab: search (anything on a ticket, shorthand like "3 leg sgp", "chiefs ml", ticket #); Filters panel (Result, When, Sport, Book, Type incl. SGP / voided legs, Legs); Won/Lost/Push bar.
+- Dashboard: Breakdown → Legs (stats by number of legs); tap any breakdown row for its tickets.
+- Edit bet: Void result (stake back, shows VOID).
+- **Fantasy tab (new, ESPN):** `src/fantasy.ts` + `src/screens/FantasyScreen.tsx`, ported from Game Day HQ (`jamesfaucett33/game-day-hq`, a separate repo — another session was editing it; don't change it without asking). Public leagues read straight from ESPN (CORS allowed); private leagues go through the `espn-fantasy` relay (not deployed yet). Shows my matchup (live, proj, ESPN win %), lineups by slot + bench, other matchups, standings, 🎟️ on players in open bets. Connect page explains how to find the league ID. Plan for App Store build: "Sign in with ESPN" web view (no codes, list the user's leagues) — in TODO.
+
+**Next up (docs/TODO.md):** "Tomorrow: more checks before Needs your call" (read each leg's printed Event Time from the slip — biggest win; better game/player finding; grade halves/quarters/first TD etc.; Haiku second opinion; reason shown on every needs-your-call ticket). Then App Store items, payments, Sign in with ESPN.
+
+**Testing kit (rebuild each session):** `npx tsc --noEmit`, `npm run build:web`; serve `dist/` at `127.0.0.1:8766/Bet-tracker-app/`; Playwright iPhone 14 with a faked Supabase session in localStorage and ESPN routed through curl. Regression: 39-ticket grading suite (real Packers–Rams game), 75 ticket wordings, and a hand-audited set of James's 40 real Caesars slips (all must grade the same: 8 wins incl. Smack/Corum/Mumpfield +$115, McCaffrey/Walker-void +$18.30).
 
 ## 6. Setup still to do (needs James's logins)
 All in **`docs/COMPUTER_TASKS.md`**, in order (give it to a Claude with browser access on James's computer):
