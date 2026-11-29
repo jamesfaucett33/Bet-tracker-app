@@ -28,7 +28,15 @@ import { useSync } from '../sync';
 import { colors, profitColor, radius, space } from '../theme';
 import { Bet } from '../types';
 
-type Breakdown = 'sport' | 'betType' | 'book';
+type Breakdown = 'sport' | 'betType' | 'book' | 'legs';
+
+/** "Single", "2 legs" … "5+ legs" (for the by-legs breakdown). */
+const legsKey = (b: Bet) => {
+  const n = b.legs?.length ?? 1;
+  return n >= 5 ? '5+ legs' : n >= 2 ? `${n} legs` : 'Single';
+};
+const LEGS_ORDER = ['Single', '2 legs', '3 legs', '4 legs', '5+ legs'];
+const breakdownKey = (b: Bet, by: Breakdown) => (by === 'legs' ? legsKey(b) : b[by]);
 type JumpTab = 'upcoming' | 'live' | 'bets';
 
 /** All recap: money on the table, how the day / week / all time went, and the fun stuff. */
@@ -99,7 +107,12 @@ export function DashboardScreen({
   };
   const boxSize = (t: string) => ({ fontSize: t.length > 10 ? 14 : t.length > 8 ? 16 : t.length > 7 ? 18 : 20 });
   const periodName = { today: 'today', '7d': 'last 7 days', '30d': 'last 30 days', ytd: 'this year', all: 'all time' }[period];
-  const groups = useMemo(() => groupBy(periodBets, (b) => b[breakdown]), [periodBets, breakdown]);
+  const groups = useMemo(() => {
+    const g = groupBy(periodBets, (b) => breakdownKey(b, breakdown));
+    return breakdown === 'legs' ? g.sort((a, c) => LEGS_ORDER.indexOf(a.key) - LEGS_ORDER.indexOf(c.key)) : g;
+  }, [periodBets, breakdown]);
+  // One breakdown row opened: its tickets, wins first, newest first.
+  const [groupOpen, setGroupOpen] = useState<string | null>(null);
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
@@ -395,13 +408,19 @@ export function DashboardScreen({
           onPress={() => setBreakdown('betType')}
         />
         <Chip label="Sportsbook" selected={breakdown === 'book'} onPress={() => setBreakdown('book')} />
+        <Chip label="Legs" selected={breakdown === 'legs'} onPress={() => setBreakdown('legs')} />
       </View>
       <Card style={{ padding: 0 }}>
         {groups.length === 0 ? (
           <Text style={styles.emptyText}>No bets in this period yet.</Text>
         ) : (
           groups.map((g, i) => (
-            <View key={g.key} style={[styles.groupRow, i > 0 && styles.divider]}>
+            <Pressable
+              key={g.key}
+              onPress={() => setGroupOpen(g.key)}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.groupRow, i > 0 && styles.divider, pressed && { opacity: 0.7 }]}
+            >
               <View style={{ flex: 1 }}>
                 <Text style={styles.groupName}>{g.key}</Text>
                 <Text style={styles.groupSub}>
@@ -410,12 +429,32 @@ export function DashboardScreen({
                 </Text>
               </View>
               <Text style={[styles.groupProfit, { color: profitColor(g.summary.profit) }]}>
-                {money(g.summary.profit, true)}
+                {money(g.summary.profit, true)} ›
               </Text>
-            </View>
+            </Pressable>
           ))
         )}
       </Card>
+      <TicketListSheet
+        title={groupOpen ?? ''}
+        subtitle={`${periodName[0].toUpperCase()}${periodName.slice(1)} · wins first · tap a ticket to see its legs`}
+        bets={
+          groupOpen
+            ? periodBets
+                .filter((b) => b.status !== 'pending' && breakdownKey(b, breakdown) === groupOpen)
+                .sort(
+                  (x, y) =>
+                    Number(y.status === 'won') - Number(x.status === 'won') ||
+                    (y.settledAt ?? y.createdAt) - (x.settledAt ?? x.createdAt),
+                )
+            : null
+        }
+        onClose={() => setGroupOpen(null)}
+        onEditBet={(b) => {
+          setGroupOpen(null);
+          onEditBet(b);
+        }}
+      />
       <TicketListSheet
         title={listOf === 'won' ? '💰 Wins' : listOf === 'lost' ? '💀 Losses' : '📊 All settled tickets'}
         subtitle={`${periodName[0].toUpperCase()}${periodName.slice(1)} · tap a ticket to see its legs`}

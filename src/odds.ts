@@ -57,3 +57,34 @@ export function formatOdds(odds: number): string {
   if (!Number.isFinite(odds)) return '—';
   return odds > 0 ? `+${odds}` : `${odds}`;
 }
+
+/**
+ * Double-checks the numbers read off a slip against each other, so a misread
+ * digit is caught before the ticket is saved:
+ * - the printed win must match the wager at the ticket's odds;
+ * - on a regular parlay with every leg priced, the legs must multiply out to
+ *   the ticket's odds (same-game parlays and cards are priced differently).
+ * Returns what doesn't add up, or null when everything checks out.
+ */
+export function slipMathProblem(b: {
+  stake: number | null;
+  odds: number | null;
+  toWin?: number | null;
+  pick?: string;
+  legs?: { odds: number | null }[];
+}): string | null {
+  if (!b.stake || !b.odds || !isValidAmerican(b.odds)) return null;
+  if (b.toWin && b.toWin > 0) {
+    const expect = potentialProfit(b.stake, b.odds);
+    if (Math.abs(b.toWin - expect) > Math.max(1, expect * 0.03))
+      return `${formatOdds(b.odds)} on $${b.stake} should win about $${expect.toFixed(2)}, but the slip read $${b.toWin.toFixed(2)}`;
+  }
+  const legs = b.legs ?? [];
+  const special = /\bsgp\b|same\s*game|super\s*parlay|card|teaser|pleaser/i.test(b.pick ?? '');
+  if (legs.length > 1 && !special && legs.every((l) => l.odds !== null && isValidAmerican(l.odds))) {
+    const dec = legs.reduce((acc, l) => acc * americanToDecimal(l.odds as number), 1);
+    if (Math.abs(dec - americanToDecimal(b.odds)) / americanToDecimal(b.odds) > 0.04)
+      return `The leg odds multiply to ${formatOdds(decimalToAmerican(dec))}, but the ticket read ${formatOdds(b.odds)}`;
+  }
+  return null;
+}

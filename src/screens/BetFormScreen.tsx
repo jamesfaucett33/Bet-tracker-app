@@ -20,6 +20,7 @@ import {
   parlayOdds,
   betToWin,
   potentialProfit,
+  slipMathProblem,
 } from '../odds';
 import { deriveTrackerUrl } from '../qr';
 import { duplicateMessage, findDuplicate, sameTicket } from '../dupes';
@@ -162,6 +163,8 @@ export function BetFormScreen({
   const [scanning, setScanning] = useState(false);
   const [extraScans, setExtraScans] = useState<ScannedBet[]>([]);
   const [scanNote, setScanNote] = useState('');
+  // The slip's numbers don't add up (likely a misread): what to check.
+  const [mathNote, setMathNote] = useState<string | null>(null);
   // Structured data from a scan, kept so live tracking doesn't depend on re-parsing text.
   const [sourceLegs, setSourceLegs] = useState<ParlayLeg[]>(bet?.legs ?? []);
   const [gameRef, setGameRef] = useState<GameRef | undefined>(bet?.game);
@@ -472,6 +475,7 @@ export function BetFormScreen({
         throw e;
       }
       applyScan(found[0]);
+      setMathNote(slipMathProblem(found[0]));
       // The slip's QR (when readable) links to the sportsbook's ticket tracker;
       // otherwise build that link from the printed ticket number.
       const first = found[0];
@@ -716,6 +720,14 @@ export function BetFormScreen({
                 {ready.length} bet{ready.length === 1 ? '' : 's'} ready to submit
               </Text>
               {summary.length ? <Text style={styles.submitSub}>{summary.join(' · ')}</Text> : null}
+              {(() => {
+                const n = ready.filter((i) => i.bet && slipMathProblem(i.bet)).length;
+                return n ? (
+                  <Text style={[styles.submitSub, { color: colors.toPlay }]}>
+                    ⚠️ {n} with numbers that don't add up — check below
+                  </Text>
+                ) : null;
+              })()}
               {skipped ? (
                 <Text style={[styles.submitSub, { color: colors.loss }]}>
                   {skipped} won't be saved (marked ❌, ⚠️ or 🚫 below)
@@ -789,6 +801,11 @@ export function BetFormScreen({
                           </Text>
                         );
                       })()
+                    ) : null}
+                    {item.bet && slipMathProblem(item.bet) ? (
+                      <Text style={styles.mathNote}>
+                        ⚠️ Double-check: {slipMathProblem(item.bet)}. Fix it after submitting (Bet details → Edit bet).
+                      </Text>
                     ) : null}
                     {result ? (
                       <Text
@@ -905,6 +922,9 @@ export function BetFormScreen({
                   </Text>
                 ) : null}
                 {scanNote ? <Text style={styles.scanNote}>✓ {scanNote}</Text> : null}
+                {mathNote ? (
+                  <Text style={styles.mathNote}>⚠️ Double-check against your slip: {mathNote}.</Text>
+                ) : null}
                 {extraScans.length ? (
                   <Button
                     title={saving ? 'Checking final scores…' : `Submit all ${extraScans.length + 1} bets`}
@@ -1416,6 +1436,7 @@ const styles = StyleSheet.create({
   },
   submitCount: { color: colors.text, fontSize: 20, fontWeight: '900' },
   submitSub: { color: colors.textDim, fontSize: 14, marginTop: 4 },
+  mathNote: { color: colors.toPlay, fontSize: 14, fontWeight: '700', marginTop: 6, lineHeight: 19 },
   dupeBtn: {
     alignSelf: 'flex-start',
     borderWidth: 1.5,
