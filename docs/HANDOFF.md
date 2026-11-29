@@ -62,9 +62,14 @@ A free app that tracks sports bets people placed at any sportsbook (it never tak
 ## 4. What's live now
 Everything in `docs/SESSION_NOTES.md` "Live now", plus (latest): account required with Create account / Sign in tabs and Show password; "＋ Add bet" pill; Bet details opens the ticket view with an Edit bet button; same-game live slips listed on the Live page; the on-phone reader is **off** (every upload goes to Claude so wrong tickets are never saved); header corner always shows uploads left + Upgrade.
 
-## 5. The urgent problem right now
-**Photo reading only works in James's Safari** (an Anthropic key saved there from testing). The server reader **`scan-slip` is not deployed yet** (the Supabase function URL returns "not found"), so everyone else, including James's home-screen app, gets "Photo reading isn't available right now".
-**Fix:** `docs/COMPUTER_TASKS.md` Parts 2 and 5: run the Supabase SQL files, create an Anthropic key (with a spend limit), save it as Supabase secret `ANTHROPIC_API_KEY`, deploy `supabase/functions/scan-slip/index.ts` as `scan-slip`. Then set James's account to plan `staff` (Part 6). After that, stop using any device-saved key (`docs/TODO.md`).
+## 5. The urgent item right now
+The server reader `scan-slip` **is deployed** (the first version, which reads every slip with Opus at about 3.7¢ each).
+The **cheaper reader chain** (Haiku first, then Sonnet, and if both fail it asks for a retake that goes to Opus, with the upload refunded) is written and pushed, but **not deployed on Supabase yet**. James declined to give this session a Supabase token, so deploy it from his computer by following `docs/DEPLOY_SCAN_CHAIN.md`:
+1. Re-run `supabase/setup-plans.sql`.
+2. Redeploy `scan-slip`.
+3. Rescan the 4 test tickets and check `scan_costs` to see which model read each one.
+
+After that, stop using any key saved on a device (`docs/TODO.md`).
 
 ## 6. Setup still to do (needs James's logins)
 All in **`docs/COMPUTER_TASKS.md`**, in order (give it to a Claude with browser access on James's computer):
