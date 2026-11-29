@@ -706,7 +706,33 @@ export function findPlayerKey(game: LiveGame, name: string): string | undefined 
     if (hits.length === 1) return hits[0];
     if (hits.length > 1) break;
   }
+  // A misread name ("Konata Mumfield" for Mumpfield): same first name (or
+  // initial) and a last name one or two letters off, when only one player fits.
+  if (words.length > 1) {
+    const last = words.slice(1).join(' ');
+    const close = names.filter((key) => {
+      const kw = key.split(' ');
+      if (kw.length < 2) return false;
+      const sameFirst = kw[0] === words[0] || (words[0].length === 1 && kw[0][0] === words[0]);
+      const kLast = kw.slice(1).join(' ');
+      return sameFirst && last.length >= 4 && editDistance(kLast, last) <= (last.length >= 7 ? 2 : 1);
+    });
+    if (close.length === 1) return close[0];
+  }
   return undefined;
+}
+
+/** Letters to add, drop or change to turn one word into another. */
+function editDistance(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 2) return 99;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++)
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
 }
 
 export function gradeMarket(market: Market | undefined, game: LiveGame | undefined): LegProgress {
