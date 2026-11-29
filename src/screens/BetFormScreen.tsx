@@ -24,6 +24,7 @@ import {
 } from '../odds';
 import { deriveTrackerUrl } from '../qr';
 import { duplicateMessage, findDuplicate, sameTicket } from '../dupes';
+import { gradeIfFinished } from '../live';
 import { cheer } from '../cheer';
 import { canScanInCloud } from '../cloudScan';
 import { openPlans, refreshScanStatus, useScanStatus } from '../scanStatus';
@@ -48,7 +49,19 @@ interface BatchItem {
   bet?: ScannedBet;
   trackerUrl?: string;
   error?: string;
+  /** The ticket as it will be saved (graded already if its games are over). */
+  ready?: Bet;
+  /** A finished ticket the app couldn't decide: what to check. */
+  gradeNote?: string;
 }
+
+/** Grades a finished ticket before it's saved; gives up after a few seconds. */
+async function gradeFirst(b: Bet): Promise<{ bet: Bet; note?: string }> {
+  const slow = new Promise<{ bet: Bet }>((res) => setTimeout(() => res({ bet: b }), 12000));
+  return Promise.race([gradeIfFinished(b), slow]);
+}
+
+const RESULT_WORD: Record<string, string> = { won: 'WON', lost: 'LOST', push: 'PUSH' };
 
 function scannedToBet(sb: ScannedBet): Bet | null {
   if (sb.odds === null || sb.stake === null) return null;
@@ -167,9 +180,16 @@ export function BetFormScreen({
     if (!bet) refreshCredit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const [batch, setBatch] = useState<{ total: number; done: number; items: BatchItem[] } | null>(
-    null,
-  );
+  const [batch, setBatch] = useState<{
+    total: number;
+    done: number;
+    items: BatchItem[];
+    /** Checking final scores for tickets whose games are over. */
+    grading?: boolean;
+  } | null>(null);
+  // Set when you tap Cancel upload: stop reading and throw away what came back.
+  const cancelled = useRef(false);
+  const [saving, setSaving] = useState(false);
 
   const multiLegType = MULTI_LEG.includes(betType);
   // A ticket that has legs keeps them whatever bet type is picked.
@@ -229,7 +249,7 @@ export function BetFormScreen({
   const toWin = valid ? (printedToWin ?? exactLegsToWin ?? potentialProfit(stakeNum, oddsNum)) : 0;
 
   const ticketLine = (b: Bet) =>
-    `${b.pick} · ${formatAmount(b.stake, settings)} to win ${formatAmount(betToWin(b), settings)}`;
+    `${RESULT_WORD[b.status] ? `${RESULT_WORD[b.status]} · ` : ''}${b.pick} · ${formatAmount(b.stake, settings)} to win ${formatAmount(betToWin(b), settings)}`;
 
   /**
    * The game this bet is linked to. If the pick was edited, drop the old
@@ -245,7 +265,7 @@ export function BetFormScreen({
     return mentions ? { league: gameRef.league, away: gameRef.away, home: gameRef.home } : undefined;
   };
 
-  const save = (quiet = false): boolean => {
+  const save = async (quiet = false): Promise<boolean> => {
     setSubmitted(true);
     if (!valid) return false;
     // Same-game parlay: every original leg is on one game, so an edited leg is too.
@@ -340,10 +360,23 @@ export function BetFormScreen({
       notify('Already logged', duplicateMessage(dupe));
       return false;
     }
-    saveBet(next);
+    // Games already over: grade it now, so it goes in as won / lost / push.
+    let final = next;
+    let note: string | undefined;
+    if (next.status === 'pending') {
+      setSaving(true);
+      ({ bet: final, note } = await gradeFirst(next));
+      setSaving(false);
+    }
+    saveBet(final);
     onClose();
-    if (!isEdit && !quiet) cheer({ title: 'Ticket saved!', lines: [ticketLine(next)] });
-    lastSaved.current = next;
+    if (!isEdit && !quiet)
+      cheer({
+        title: RESULT_WORD[final.status] ? `Ticket saved: ${RESULT_WORD[final.status]}` : 'Ticket saved!',
+        lines: [ticketLine(final)],
+        note: note ?? (RESULT_WORD[final.status] ? 'The game was already over, so it was graded from the final stats.' : undefined),
+      });
+    lastSaved.current = final;
     return true;
   };
 
@@ -401,6 +434,7 @@ export function BetFormScreen({
         await scanBatch(images);
         return;
       }
+      cancelled.current = false;
       setScanning(true);
       setScanNote('');
       let found: ScannedBet[];
@@ -408,10 +442,12 @@ export function BetFormScreen({
       let res: SlipRead;
       try {
         res = await readSlip(images[0].data, settings.anthropicApiKey, images[0].screenshot);
+        if (cancelled.current) return; // you canceled the upload
         found = res.bets;
         qr = res.qr;
       } catch (e) {
         refreshCredit();
+        if (cancelled.current) return;
         if (e instanceof ScanError) {
           // Never save a ticket with a dropped leg: ask for a better photo instead.
           notify('Take a new picture', e.message);
@@ -458,29 +494,54 @@ export function BetFormScreen({
 
   // ---- several photos at once ----
   const scanBatch = async (images: PickedImage[]) => {
+    cancelled.current = false;
     setBatch({ total: images.length, done: 0, items: [] });
     const items: BatchItem[] = [];
     for (let i = 0; i < images.length; i++) {
+      if (cancelled.current) return;
       try {
         const res = await readSlip(images[i].data, settings.anthropicApiKey, images[i].screenshot);
         if (res.limitReached) setShowCap(true);
-        res.bets.forEach((b) =>
+        res.bets.forEach((b) => {
+          const trackerUrl =
+            (res.bets.length === 1 && res.qr) || deriveTrackerUrl(b.book, b.notes, bets);
+          const asBet = scannedToBet(b);
           items.push({
             photo: i + 1,
             bet: b,
-            trackerUrl:
-              (res.bets.length === 1 && res.qr) || deriveTrackerUrl(b.book, b.notes, bets),
-          }),
-        );
+            trackerUrl,
+            ready: asBet ? { ...asBet, trackerUrl: trackerUrl || undefined } : undefined,
+          });
+        });
       } catch (e) {
         items.push({
           photo: i + 1,
           error: e instanceof Error ? e.message : 'Something went wrong.',
         });
       }
+      if (cancelled.current) return;
       setBatch({ total: images.length, done: i + 1, items: [...items] });
     }
     refreshCredit();
+    // Tickets whose games are already over get graded before you submit.
+    setBatch({ total: images.length, done: images.length, items: [...items], grading: true });
+    for (const it of items) {
+      if (cancelled.current) return;
+      if (!it.ready) continue;
+      const g = await gradeFirst(it.ready);
+      it.ready = g.bet;
+      it.gradeNote = g.note;
+    }
+    if (cancelled.current) return;
+    setBatch({ total: images.length, done: images.length, items: [...items] });
+  };
+
+  const cancelUpload = () => {
+    cancelled.current = true;
+    setScanning(false);
+    setBatch(null);
+    refreshCredit();
+    notify('Upload canceled', 'Nothing was saved. Photos already read still count as uploads.');
   };
 
   const saveBatch = () => {
@@ -491,7 +552,7 @@ export function BetFormScreen({
     let incomplete = 0;
     for (const item of batch.items) {
       if (!item.bet) continue;
-      const b = scannedToBet(item.bet);
+      const b = item.ready;
       if (!b) {
         incomplete++;
         continue;
@@ -501,7 +562,7 @@ export function BetFormScreen({
         continue;
       }
       kept.push(b);
-      saveBet({ ...b, trackerUrl: item.trackerUrl || undefined });
+      saveBet(b);
       saved++;
     }
     const failed = batch.items.filter((i) => i.error).length;
@@ -512,7 +573,7 @@ export function BetFormScreen({
     ].filter(Boolean);
     if (saved)
       cheer({
-        title: saved === 1 ? 'Ticket saved!' : `${saved} tickets saved!`,
+        title: saved === 1 ? 'Ticket submitted!' : `${saved} tickets submitted!`,
         lines: kept.map(ticketLine),
         note: extra.length ? `Skipped: ${extra.join(', ')}.` : undefined,
       });
@@ -521,12 +582,15 @@ export function BetFormScreen({
     onClose();
   };
 
-  const saveAllScanned = () => {
+  const saveAllScanned = async () => {
     setSubmitted(true);
     if (!valid) return;
     const others = extraScans.map(scannedToBet);
-    const ok = others.filter((b): b is Bet => b !== null);
-    if (!save(true)) return;
+    const ok: Bet[] = [];
+    setSaving(true);
+    for (const b of others) if (b) ok.push((await gradeFirst(b)).bet);
+    setSaving(false);
+    if (!(await save(true))) return;
     const kept: Bet[] = [];
     let dupes = 0;
     for (const b of ok) {
@@ -537,7 +601,7 @@ export function BetFormScreen({
     const skipped = others.length - ok.length;
     const all = [lastSaved.current, ...kept].filter((b): b is Bet => !!b);
     cheer({
-      title: all.length === 1 ? 'Ticket saved!' : `${all.length} tickets saved!`,
+      title: all.length === 1 ? 'Ticket submitted!' : `${all.length} tickets submitted!`,
       lines: all.map(ticketLine),
       note:
         [
@@ -562,7 +626,7 @@ export function BetFormScreen({
     const dupeNote = new Map<number, string>();
     const batchBets: Bet[] = [];
     batch.items.forEach((it, idx) => {
-      const b = it.bet && scannedToBet(it.bet);
+      const b = it.ready;
       if (!b) return;
       if (findDuplicate(b, bets)) dupeNote.set(idx, 'Already in your bets — won’t be saved');
       else {
@@ -571,22 +635,37 @@ export function BetFormScreen({
         else batchBets.push(b);
       }
     });
-    const ready = batch.items.filter((i, idx) => i.bet && scannedToBet(i.bet) && !dupeNote.has(idx));
+    const ready = batch.items.filter((i, idx) => i.ready && !dupeNote.has(idx));
     const reading = batch.done < batch.total;
+    const busy = reading || !!batch.grading;
+    const count = (st: string) => ready.filter((i) => i.ready!.status === st).length;
+    const summary = [
+      count('won') ? `${count('won')} won` : '',
+      count('lost') ? `${count('lost')} lost` : '',
+      count('push') ? `${count('push')} push` : '',
+      count('pending') ? `${count('pending')} still to play` : '',
+    ].filter(Boolean);
+    const skipped = batch.items.length - ready.length;
+    const submitTitle = ready.length
+      ? `Submit ${ready.length} bet${ready.length === 1 ? '' : 's'}`
+      : 'Nothing to submit';
     return (
       <View style={{ flex: 1 }}>
         <View style={styles.header}>
           <Pressable
-            onPress={() => setBatch(null)}
+            onPress={busy ? cancelUpload : () => setBatch(null)}
             hitSlop={16}
             accessibilityRole="button"
-            disabled={reading}
             style={styles.headerPill}
           >
-            <Text style={styles.headerBtn}>Back</Text>
+            <Text style={styles.headerBtn}>{busy ? 'Cancel' : 'Back'}</Text>
           </Pressable>
           <Text style={styles.headerTitle}>
-            {reading ? `Reading ${batch.done + 1} of ${batch.total}…` : 'Review Slips'}
+            {reading
+              ? `Reading ${batch.done + 1} of ${batch.total}…`
+              : batch.grading
+                ? 'Checking scores…'
+                : 'Review & Submit'}
           </Text>
           <View style={{ width: 40 }} />
         </View>
@@ -599,9 +678,37 @@ export function BetFormScreen({
               </Text>
             </View>
           ) : null}
+          {batch.grading ? (
+            <View style={styles.scanning}>
+              <ActivityIndicator color={colors.accent} />
+              <Text style={styles.scanText}>Grading tickets whose games are already over…</Text>
+            </View>
+          ) : null}
+          {busy ? (
+            <Button
+              title="Cancel upload"
+              variant="secondary"
+              onPress={cancelUpload}
+              style={{ marginBottom: space.lg }}
+            />
+          ) : (
+            <View style={styles.submitBox}>
+              <Text style={styles.submitCount}>
+                {ready.length} bet{ready.length === 1 ? '' : 's'} ready to submit
+              </Text>
+              {summary.length ? <Text style={styles.submitSub}>{summary.join(' · ')}</Text> : null}
+              {skipped ? (
+                <Text style={[styles.submitSub, { color: colors.loss }]}>
+                  {skipped} won't be saved (marked ❌, ⚠️ or 🚫 below)
+                </Text>
+              ) : null}
+              <Button title={submitTitle} onPress={saveBatch} disabled={!ready.length} style={{ marginTop: space.md }} />
+            </View>
+          )}
           {batch.items.map((item, i) => {
-            const ok = item.bet && scannedToBet(item.bet);
+            const ok = item.ready;
             const dupe = dupeNote.get(i);
+            const result = ok ? RESULT_WORD[ok.status] : undefined;
             return (
               <View
                 key={i}
@@ -641,9 +748,27 @@ export function BetFormScreen({
                         );
                       })()
                     ) : null}
-                    {item.bet.legs.map((l) => (
+                    {result ? (
+                      <Text
+                        style={[
+                          styles.batchResult,
+                          { color: ok!.status === 'won' ? colors.win : ok!.status === 'lost' ? colors.loss : colors.textDim },
+                        ]}
+                      >
+                        🏁 Game over: {result}
+                        {ok!.status === 'won' ? ` +${formatAmount(betToWin(ok!), settings)}` : ''}
+                      </Text>
+                    ) : item.gradeNote ? (
+                      <Text style={styles.batchMeta}>🏁 {item.gradeNote}</Text>
+                    ) : null}
+                    {item.bet.legs.map((l, li) => (
                       <Text key={l.id} style={styles.batchLeg}>
-                        • {l.pick}
+                        {ok?.legs?.[li]?.result === 'hit'
+                          ? '✅'
+                          : ok?.legs?.[li]?.result === 'miss'
+                            ? '❌'
+                            : '•'}{' '}
+                        {l.pick}
                         {l.odds !== null ? `  ${formatOdds(l.odds)}` : ''}
                       </Text>
                     ))}
@@ -654,17 +779,9 @@ export function BetFormScreen({
               </View>
             );
           })}
-          {!reading ? (
+          {!busy ? (
             <>
-              <Button
-                title={
-                  ready.length
-                    ? `Save ${ready.length} bet${ready.length === 1 ? '' : 's'}`
-                    : 'Nothing to save'
-                }
-                onPress={saveBatch}
-                disabled={!ready.length}
-              />
+              <Button title={submitTitle} onPress={saveBatch} disabled={!ready.length} />
               <Text style={[styles.scanText, { textAlign: 'center', marginTop: space.sm }]}>
                 Tickets marked ❌, ⚠️ or 🚫 aren't saved — retake those photos.
               </Text>
@@ -692,6 +809,7 @@ export function BetFormScreen({
         ) : (
           <Pressable
             onPress={() => save()}
+            disabled={saving}
             hitSlop={16}
             accessibilityRole="button"
             style={[styles.headerPill, { backgroundColor: colors.accent }]}
@@ -710,12 +828,15 @@ export function BetFormScreen({
         {!isEdit && formMode !== 'manual' ? (
           <View style={[styles.scanBox, formMode === 'scan' && styles.scanBoxBig]}>
             {scanning ? (
-              <View style={styles.scanning}>
-                <ActivityIndicator color={colors.accent} />
-                <Text style={styles.scanText}>
-                  Reading your bet slip…
-                  {settings.anthropicApiKey ? '' : ' (the first scan takes a few extra seconds)'}
-                </Text>
+              <View>
+                <View style={styles.scanning}>
+                  <ActivityIndicator color={colors.accent} />
+                  <Text style={styles.scanText}>
+                    Reading your bet slip…
+                    {settings.anthropicApiKey ? '' : ' (the first scan takes a few extra seconds)'}
+                  </Text>
+                </View>
+                <Button title="Cancel upload" variant="secondary" onPress={cancelUpload} />
               </View>
             ) : (
               <>
@@ -750,8 +871,9 @@ export function BetFormScreen({
                 {scanNote ? <Text style={styles.scanNote}>✓ {scanNote}</Text> : null}
                 {extraScans.length ? (
                   <Button
-                    title={`Save all ${extraScans.length + 1} bets`}
+                    title={saving ? 'Checking final scores…' : `Submit all ${extraScans.length + 1} bets`}
                     variant="secondary"
+                    disabled={saving}
                     onPress={saveAllScanned}
                     style={{ marginTop: space.sm, paddingVertical: 10 }}
                   />
@@ -1127,7 +1249,19 @@ export function BetFormScreen({
           </>
         ) : null}
 
-        <Button title={isEdit ? 'Save Changes' : 'Add Bet'} onPress={() => save()} />
+        <Button
+          title={
+            saving
+              ? 'Checking the final score…'
+              : isEdit
+                ? 'Save Changes'
+                : scanNote
+                  ? 'Submit bet'
+                  : 'Add Bet'
+          }
+          disabled={saving}
+          onPress={() => save()}
+        />
         {submitted && !valid ? (
           <Text style={[styles.err, { textAlign: 'center', marginTop: space.sm }]}>
             Fix the highlighted fields above.
@@ -1236,6 +1370,17 @@ const styles = StyleSheet.create({
   capText: { color: colors.textDim, fontSize: 13, marginTop: 4, lineHeight: 18 },
   creditLine: { color: colors.textDim, fontSize: 12, fontWeight: '600', marginTop: space.sm },
   scanNote: { color: colors.accent, fontSize: 13, fontWeight: '600', marginTop: space.md },
+  submitBox: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1.5,
+    borderColor: colors.accent + '88',
+    padding: space.lg,
+    marginBottom: space.lg,
+  },
+  submitCount: { color: colors.text, fontSize: 20, fontWeight: '900' },
+  submitSub: { color: colors.textDim, fontSize: 14, marginTop: 4 },
+  batchResult: { fontSize: 15, fontWeight: '900', marginTop: 6 },
   scanning: {
     flexDirection: 'row',
     alignItems: 'center',

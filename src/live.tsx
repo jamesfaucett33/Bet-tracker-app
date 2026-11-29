@@ -1181,3 +1181,59 @@ export function useRecentGames(days = 7): LiveGame[] {
   }, [key]);
   return list;
 }
+
+/**
+ * Grades a ticket whose games are already over, before it's saved: a bet
+ * entered after the fact goes straight in as won / lost / push. Tickets with
+ * games still to play (or that can't be graded yet) come back unchanged.
+ * `note` explains a finished ticket the app couldn't decide on its own.
+ */
+export async function gradeIfFinished(bet: Bet): Promise<{ bet: Bet; note?: string }> {
+  if (bet.status !== 'pending' || bet.betType === 'Future') return { bet };
+  const refs = betLegRefs(bet);
+  if (!refs.some(Boolean) || !betMarkets(bet).some((m) => m.market)) return { bet };
+  try {
+    const byId = new Map<string, LiveGame>();
+    const ids: (string | null)[] = [];
+    const games: (LiveGame | undefined)[] = [];
+    for (const ref of refs) {
+      const id = ref ? (ref.eventId ?? (await findEventId(ref, bet.date, !!bet.dateGuessed))) : null;
+      ids.push(id);
+      if (!ref || !id) {
+        games.push(undefined);
+        continue;
+      }
+      if (!byId.has(id)) byId.set(id, await fetchLiveGame(ref.league, id));
+      games.push(byId.get(id));
+    }
+    if (!games.some((g) => g && g.state !== 'pre')) return { bet };
+    // Remember which game each leg is on, and how each finished leg went.
+    const results = gradeLegs(bet, games);
+    let next: Bet = { ...bet };
+    if (bet.legs?.length)
+      next.legs = bet.legs.map((l, i) => ({
+        ...l,
+        ...(ids[i] && refs[i] && !l.game?.eventId ? { game: { ...refs[i]!, eventId: ids[i]! } } : {}),
+        ...(results[i] ? { result: results[i] } : {}),
+      }));
+    else if (ids[0] && refs[0] && !bet.game?.eventId) next.game = { ...refs[0], eventId: ids[0] };
+    const decision = autoSettle(next, games);
+    if (decision && 'status' in decision) {
+      next = {
+        ...next,
+        status: decision.status,
+        settledBy: 'auto',
+        ...(decision.toWin
+          ? {
+              toWin: decision.toWin,
+              odds: decimalToAmerican(1 + decision.toWin / bet.stake) || bet.odds,
+            }
+          : {}),
+      };
+      return { bet: next };
+    }
+    return { bet: next, note: decision && 'review' in decision ? decision.review : undefined };
+  } catch {
+    return { bet }; // offline or ESPN hiccup: the live tracker grades it later
+  }
+}
