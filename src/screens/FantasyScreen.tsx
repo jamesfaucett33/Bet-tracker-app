@@ -1,0 +1,488 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Button, Card, Field, SectionTitle, notify } from '../components/ui';
+import {
+  currentSeason,
+  fetchFantasyWeek,
+  FantasyConfig,
+  FantasyError,
+  FantasyPlayer,
+  FantasySide,
+  FantasyWeek,
+  loadFantasyConfig,
+  parseLeagueId,
+  saveFantasyConfig,
+  winChance,
+} from '../fantasy';
+import { betMarkets } from '../markets';
+import { useStore } from '../store';
+import { colors, radius, space } from '../theme';
+
+const pts = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
+const pts1 = (n: number | null) => (n === null ? '—' : (Math.round(n * 10) / 10).toFixed(1));
+const norm = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/\b(jr|sr|ii|iii|iv)\b\.?/g, '')
+    .replace(/[^a-z ]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+const INJ: Record<string, string> = { QUESTIONABLE: 'Q', DOUBTFUL: 'D', OUT: 'OUT', INJURY_RESERVE: 'IR', SUSPENSION: 'SUS' };
+
+/**
+ * Fantasy: follow your ESPN fantasy football league inside BetKeyper. Your
+ * matchup (live score, projection, win chance, both lineups), the rest of the
+ * league and the standings. Players who are also on your open bets get a 🎟️.
+ */
+export function FantasyScreen() {
+  const { bets } = useStore();
+  const [cfg, setCfg] = useState<FantasyConfig | null>(() => loadFantasyConfig());
+  const [week, setWeek] = useState<FantasyWeek | null>(null);
+  const [error, setError] = useState<FantasyError | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [editing, setEditing] = useState(false);
+
+  const load = useCallback(async (c: FantasyConfig) => {
+    setLoading(true);
+    try {
+      setWeek(await fetchFantasyWeek(c));
+      setError(null);
+    } catch (e) {
+      setError(e instanceof FantasyError ? e : new FantasyError('Something went wrong.', 'network'));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // Refresh every minute while the tab is open (scores move during games).
+  useEffect(() => {
+    if (!cfg || editing) return;
+    load(cfg);
+    const t = setInterval(() => load(cfg), 60_000);
+    return () => clearInterval(t);
+  }, [cfg, editing, load]);
+
+  // Players on open bets (for the 🎟️ marker).
+  const betPlayers = useMemo(() => {
+    const s = new Set<string>();
+    for (const b of bets) {
+      if (b.status !== 'pending') continue;
+      for (const m of betMarkets(b)) if (m.market?.kind === 'player') s.add(norm(m.market.player));
+    }
+    return s;
+  }, [bets]);
+
+  if (!cfg || editing)
+    return (
+      <ConnectView
+        initial={cfg}
+        onCancel={cfg ? () => setEditing(false) : undefined}
+        onConnected={(c, w) => {
+          saveFantasyConfig(c);
+          setCfg(c);
+          setWeek(w);
+          setError(null);
+          setEditing(false);
+        }}
+      />
+    );
+
+  if (!week)
+    return (
+      <View style={styles.center}>
+        {error ? (
+          <>
+            <Text style={styles.errTitle}>Couldn't load your league</Text>
+            <Text style={styles.errText}>{error.message}</Text>
+            <Button title="Try again" onPress={() => load(cfg)} style={{ marginTop: space.lg }} />
+            <Button title="Change league" variant="secondary" onPress={() => setEditing(true)} style={{ marginTop: space.sm }} />
+          </>
+        ) : (
+          <ActivityIndicator color={colors.accent} />
+        )}
+      </View>
+    );
+
+  // No team picked yet (or it left the league): pick one.
+  if (cfg.teamId === undefined || !week.teams[cfg.teamId])
+    return (
+      <TeamPicker
+        week={week}
+        onPick={(id) => {
+          const next = { ...cfg, teamId: id };
+          saveFantasyConfig(next);
+          setCfg(next);
+        }}
+      />
+    );
+
+  const mine = week.matchups.find((m) => m.home.teamId === cfg.teamId || m.away.teamId === cfg.teamId);
+  const others = week.matchups.filter((m) => m !== mine);
+  const standings = Object.values(week.teams).sort(
+    (a, b) => b.wins - a.wins || a.losses - b.losses || b.pointsFor - a.pointsFor,
+  );
+  const onBet = (p: FantasyPlayer) => betPlayers.has(norm(p.name));
+
+  return (
+    <ScrollView
+      contentContainerStyle={styles.container}
+      refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load(cfg)} tintColor={colors.accent} />}
+    >
+      <View style={styles.head}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.league} numberOfLines={1}>
+            🏈 {week.leagueName}
+          </Text>
+          <Text style={styles.weekText}>Week {week.week} · ESPN</Text>
+        </View>
+        <Pressable onPress={() => setEditing(true)} accessibilityRole="button" hitSlop={10}>
+          <Text style={styles.link}>Change</Text>
+        </Pressable>
+      </View>
+      {error ? <Text style={styles.stale}>⚠️ {error.message} Showing the last scores.</Text> : null}
+
+      {mine ? (
+        <MatchupCard week={week} us={mine.home.teamId === cfg.teamId ? mine.home : mine.away} them={mine.home.teamId === cfg.teamId ? mine.away : mine.home} onBet={onBet} />
+      ) : (
+        <Card>
+          <Text style={styles.errText}>No matchup for your team this week (bye week or playoffs).</Text>
+        </Card>
+      )}
+
+      {others.length ? <SectionTitle>Around the league</SectionTitle> : null}
+      {others.map((m) => (
+        <MiniMatchup key={m.id} week={week} a={m.away} b={m.home} />
+      ))}
+
+      <SectionTitle>Standings</SectionTitle>
+      <Card style={{ padding: 0 }}>
+        {standings.map((t, i) => (
+          <View key={t.id} style={[styles.standRow, i > 0 && styles.divider, t.id === cfg.teamId && styles.meRow]}>
+            <Text style={styles.rank}>{i + 1}</Text>
+            <Text style={[styles.standName, t.id === cfg.teamId && { color: colors.accent }]} numberOfLines={1}>
+              {t.name}
+            </Text>
+            <Text style={styles.standRec}>
+              {t.wins}-{t.losses}
+              {t.ties ? `-${t.ties}` : ''}
+            </Text>
+            <Text style={styles.standPf}>{pts1(t.pointsFor)}</Text>
+          </View>
+        ))}
+      </Card>
+      <Text style={styles.foot}>Updates every minute · pull down to refresh</Text>
+    </ScrollView>
+  );
+}
+
+function MatchupCard({
+  week,
+  us,
+  them,
+  onBet,
+}: {
+  week: FantasyWeek;
+  us: FantasySide;
+  them: FantasySide;
+  onBet: (p: FantasyPlayer) => boolean;
+}) {
+  const p = winChance(us, them);
+  const me = week.teams[us.teamId];
+  const opp = week.teams[them.teamId];
+  const rows = Math.max(us.starters.length, them.starters.length);
+  // Open the bench when one of your benched players is on a bet.
+  const [bench, setBench] = useState(() => us.bench.some(onBet));
+  return (
+    <Card style={{ padding: 0, overflow: 'hidden' }}>
+      <View style={styles.score}>
+        <Side name={me?.name} rec={me} side={us} lead={us.pts >= them.pts} />
+        <Text style={styles.vs}>VS</Text>
+        <Side name={opp?.name} rec={opp} side={them} lead={them.pts > us.pts} right />
+      </View>
+      <View style={styles.wp}>
+        <Text style={styles.wpText}>WIN {Math.round(p * 100)}%</Text>
+        <View style={styles.wpBar}>
+          <View style={[styles.wpFill, { width: `${Math.max(2, p * 100)}%` }]} />
+        </View>
+        <Text style={styles.wpText}>{Math.round((1 - p) * 100)}%</Text>
+      </View>
+      {Array.from({ length: rows }, (_, i) => {
+        const a = us.starters[i];
+        const b = them.starters[i];
+        return (
+          <View key={i} style={[styles.lineRow, i % 2 === 1 && { backgroundColor: colors.surfaceAlt + '55' }]}>
+            <PlayerCell p={a} onBet={a ? onBet(a) : false} />
+            <Text style={styles.slot}>{a?.slot || b?.slot || ''}</Text>
+            <PlayerCell p={b} onBet={b ? onBet(b) : false} right />
+          </View>
+        );
+      })}
+      <Pressable onPress={() => setBench((v) => !v)} accessibilityRole="button" style={styles.benchBtn}>
+        <Text style={styles.link}>{bench ? 'Hide bench ▴' : `Bench (${us.bench.length}) ▾`}</Text>
+      </Pressable>
+      {bench
+        ? Array.from({ length: Math.max(us.bench.length, them.bench.length) }, (_, i) => {
+            const a = us.bench[i];
+            const b = them.bench[i];
+            return (
+              <View key={`b${i}`} style={[styles.lineRow, { opacity: 0.75 }]}>
+                <PlayerCell p={a} onBet={a ? onBet(a) : false} />
+                <Text style={styles.slot}>BN</Text>
+                <PlayerCell p={b} onBet={b ? onBet(b) : false} right />
+              </View>
+            );
+          })
+        : null}
+    </Card>
+  );
+}
+
+function Side({
+  name,
+  rec,
+  side,
+  lead,
+  right,
+}: {
+  name?: string;
+  rec?: { wins: number; losses: number; ties: number };
+  side: FantasySide;
+  lead: boolean;
+  right?: boolean;
+}) {
+  return (
+    <View style={{ flex: 1, alignItems: right ? 'flex-end' : 'flex-start' }}>
+      <Text style={styles.teamName} numberOfLines={2}>
+        {name ?? 'Team'}
+      </Text>
+      {rec ? (
+        <Text style={styles.teamRec}>
+          {rec.wins}-{rec.losses}
+          {rec.ties ? `-${rec.ties}` : ''}
+        </Text>
+      ) : null}
+      <Text style={[styles.bigPts, lead && { color: colors.accent }]}>{pts(side.pts)}</Text>
+      <Text style={styles.proj}>proj {pts1(side.proj)}</Text>
+    </View>
+  );
+}
+
+function PlayerCell({ p, onBet, right }: { p?: FantasyPlayer; onBet: boolean; right?: boolean }) {
+  if (!p) return <View style={{ flex: 1 }} />;
+  const inj = INJ[p.inj];
+  const parts = p.name.split(' ');
+  const short = p.pos === 'D/ST' || parts.length < 2 ? p.name : `${parts[0][0]}. ${parts.slice(1).join(' ')}`;
+  return (
+    <View style={[styles.cell, right && { flexDirection: 'row-reverse' }]}>
+      <View style={{ flex: 1, alignItems: right ? 'flex-end' : 'flex-start' }}>
+        <Text style={styles.pName} numberOfLines={1}>
+          {onBet ? '🎟️ ' : ''}
+          {short}
+          {inj ? <Text style={styles.inj}> {inj}</Text> : null}
+        </Text>
+        <Text style={styles.pTeam}>
+          {p.team || '—'} · proj {pts1(p.proj)}
+        </Text>
+      </View>
+      <Text style={styles.pPts}>{pts1(p.pts)}</Text>
+    </View>
+  );
+}
+
+function MiniMatchup({ week, a, b }: { week: FantasyWeek; a: FantasySide; b: FantasySide }) {
+  const p = winChance(a, b);
+  const row = (s: FantasySide, other: FantasySide) => (
+    <View style={styles.miniRow}>
+      <Text style={[styles.miniName, s.pts > other.pts && { color: colors.text, fontWeight: '800' }]} numberOfLines={1}>
+        {week.teams[s.teamId]?.name ?? 'Team'}
+      </Text>
+      <Text style={[styles.miniPts, s.pts > other.pts && { color: colors.accent }]}>{pts1(s.pts)}</Text>
+    </View>
+  );
+  return (
+    <Card style={{ paddingVertical: space.sm }}>
+      {row(a, b)}
+      {row(b, a)}
+      <Text style={styles.miniWp}>
+        Win chance {Math.round(p * 100)}% · {Math.round((1 - p) * 100)}%
+      </Text>
+    </Card>
+  );
+}
+
+function TeamPicker({ week, onPick }: { week: FantasyWeek; onPick: (id: number) => void }) {
+  return (
+    <ScrollView contentContainerStyle={styles.container}>
+      <Text style={styles.league}>🏈 {week.leagueName}</Text>
+      <Text style={[styles.weekText, { marginBottom: space.lg }]}>Which team is yours?</Text>
+      {Object.values(week.teams).map((t) => (
+        <Pressable key={t.id} onPress={() => onPick(t.id)} accessibilityRole="button" style={styles.pickRow}>
+          <Text style={styles.standName}>{t.name}</Text>
+          <Text style={styles.standRec}>
+            {t.wins}-{t.losses}
+          </Text>
+        </Pressable>
+      ))}
+    </ScrollView>
+  );
+}
+
+function ConnectView({
+  initial,
+  onConnected,
+  onCancel,
+}: {
+  initial: FantasyConfig | null;
+  onConnected: (c: FantasyConfig, w: FantasyWeek) => void;
+  onCancel?: () => void;
+}) {
+  const [idText, setIdText] = useState(initial?.leagueId ?? '');
+  const [priv, setPriv] = useState(!!initial?.espnS2);
+  const [s2, setS2] = useState(initial?.espnS2 ?? '');
+  const [swid, setSwid] = useState(initial?.swid ?? '');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  const connect = async () => {
+    const leagueId = parseLeagueId(idText);
+    if (!leagueId) {
+      setErr('Paste your league ID (the number after leagueId= in the ESPN link), or the whole link.');
+      return;
+    }
+    if (priv && (!s2.trim() || !swid.trim())) {
+      setErr('A private league needs both espn_s2 and SWID.');
+      return;
+    }
+    const c: FantasyConfig = {
+      leagueId,
+      season: currentSeason(),
+      teamId: initial?.leagueId === leagueId ? initial.teamId : undefined,
+      ...(priv ? { espnS2: s2.trim(), swid: swid.trim() } : {}),
+    };
+    setBusy(true);
+    setErr('');
+    try {
+      onConnected(c, await fetchFantasyWeek(c));
+    } catch (e) {
+      const fe = e instanceof FantasyError ? e : null;
+      if (fe?.code === 'private' && !priv) {
+        setPriv(true);
+        setErr(
+          'That league is private. Either make it public in ESPN (League → Settings → Basic Settings → "Make League Viewable to Public"), or add your ESPN sign-in below.',
+        );
+      } else setErr(fe?.message ?? 'Something went wrong. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+      <Text style={styles.connectTitle}>🏈 Follow your fantasy league</Text>
+      <Text style={styles.connectText}>
+        See your ESPN fantasy football matchup live, right next to your bets. Players who are also on your open
+        tickets get a 🎟️.
+      </Text>
+      <Field
+        label="ESPN league ID or link"
+        value={idText}
+        onChangeText={setIdText}
+        placeholder="e.g. 12345678 or the league's web address"
+        autoCapitalize="none"
+        autoCorrect={false}
+        hint="On espn.com, open your league: the number after leagueId= in the address."
+      />
+      <Pressable onPress={() => setPriv((v) => !v)} accessibilityRole="button" style={{ marginBottom: space.md }}>
+        <Text style={styles.link}>{priv ? '▾ Private league sign-in' : '▸ My league is private'}</Text>
+      </Pressable>
+      {priv ? (
+        <Card style={{ marginBottom: space.md }}>
+          <Text style={styles.connectText}>
+            Easiest: make the league public in ESPN (League → Settings → Basic Settings → "Make League Viewable to
+            Public"), and leave these blank.{'\n\n'}Or, on a computer signed in to fantasy.espn.com, copy the{' '}
+            <Text style={{ fontWeight: '800' }}>espn_s2</Text> and <Text style={{ fontWeight: '800' }}>SWID</Text>{' '}
+            cookies (browser settings → site data). They stay on this phone and are only sent to read your league.
+          </Text>
+          <Field label="espn_s2" value={s2} onChangeText={setS2} autoCapitalize="none" autoCorrect={false} />
+          <Field label="SWID" value={swid} onChangeText={setSwid} autoCapitalize="none" autoCorrect={false} placeholder="{XXXXXXXX-XXXX-…}" />
+        </Card>
+      ) : null}
+      {err ? <Text style={styles.err}>{err}</Text> : null}
+      <Button title={busy ? 'Connecting…' : 'Connect league'} onPress={connect} disabled={busy} />
+      {onCancel ? (
+        <Button title="Cancel" variant="secondary" onPress={onCancel} style={{ marginTop: space.sm }} />
+      ) : null}
+      {initial ? (
+        <Pressable
+          onPress={() => {
+            saveFantasyConfig(null);
+            notify('League removed', 'Your fantasy league was disconnected from this phone.');
+            onCancel?.();
+            globalThis.location?.reload?.();
+          }}
+          accessibilityRole="button"
+          style={{ marginTop: space.lg, alignSelf: 'center' }}
+        >
+          <Text style={[styles.link, { color: colors.loss }]}>Disconnect league</Text>
+        </Pressable>
+      ) : null}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { padding: space.lg, paddingBottom: 140, gap: space.md },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.xl },
+  head: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  league: { color: colors.text, fontSize: 20, fontWeight: '900' },
+  weekText: { color: colors.textDim, fontSize: 14, fontWeight: '700', marginTop: 2 },
+  link: { color: colors.accent, fontSize: 15, fontWeight: '800' },
+  stale: { color: colors.toPlay, fontSize: 13 },
+  score: { flexDirection: 'row', alignItems: 'center', padding: space.lg, gap: space.sm },
+  vs: { color: colors.textFaint, fontSize: 13, fontWeight: '900' },
+  teamName: { color: colors.text, fontSize: 15, fontWeight: '800' },
+  teamRec: { color: colors.textDim, fontSize: 12, fontWeight: '700' },
+  bigPts: { color: colors.text, fontSize: 30, fontWeight: '900', marginTop: 4 },
+  proj: { color: colors.textDim, fontSize: 12, fontWeight: '700' },
+  wp: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.lg, paddingBottom: space.md },
+  wpText: { color: colors.textDim, fontSize: 12, fontWeight: '800' },
+  wpBar: { flex: 1, height: 8, borderRadius: 4, backgroundColor: colors.loss + '88', overflow: 'hidden' },
+  wpFill: { height: 8, backgroundColor: colors.accent },
+  lineRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.sm, paddingVertical: 7 },
+  slot: { width: 38, textAlign: 'center', color: colors.sky, fontSize: 11, fontWeight: '900' },
+  cell: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  pName: { color: colors.text, fontSize: 13, fontWeight: '700' },
+  pTeam: { color: colors.textFaint, fontSize: 11 },
+  pPts: { color: colors.text, fontSize: 14, fontWeight: '900', minWidth: 34, textAlign: 'center' },
+  inj: { color: colors.loss, fontSize: 11, fontWeight: '900' },
+  miniRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 3 },
+  miniName: { flex: 1, color: colors.textDim, fontSize: 15, fontWeight: '600' },
+  miniPts: { color: colors.textDim, fontSize: 16, fontWeight: '900' },
+  miniWp: { color: colors.textFaint, fontSize: 12, marginTop: 4 },
+  standRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.md, paddingVertical: 10, gap: space.sm },
+  meRow: { backgroundColor: colors.accent + '18' },
+  divider: { borderTopWidth: 1, borderTopColor: colors.border + '55' },
+  rank: { color: colors.textFaint, fontSize: 13, fontWeight: '800', width: 20 },
+  standName: { flex: 1, color: colors.text, fontSize: 15, fontWeight: '700' },
+  standRec: { color: colors.textDim, fontSize: 14, fontWeight: '800' },
+  standPf: { color: colors.textFaint, fontSize: 13, width: 56, textAlign: 'right' },
+  pickRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    padding: space.md,
+    marginBottom: space.sm,
+  },
+  benchBtn: { alignItems: 'center', paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: colors.border + '55' },
+  foot: { color: colors.textFaint, fontSize: 12, textAlign: 'center', marginTop: space.sm },
+  connectTitle: { color: colors.text, fontSize: 22, fontWeight: '900' },
+  connectText: { color: colors.textDim, fontSize: 14, lineHeight: 20 },
+  err: { color: colors.loss, fontSize: 14, fontWeight: '700', marginBottom: space.sm },
+  errTitle: { color: colors.text, fontSize: 18, fontWeight: '900' },
+  errText: { color: colors.textDim, fontSize: 14, textAlign: 'center', marginTop: space.sm },
+});

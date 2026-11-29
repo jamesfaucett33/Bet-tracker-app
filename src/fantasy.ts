@@ -1,0 +1,235 @@
+/**
+ * ESPN fantasy football: reads a league's current week the same way Game Day
+ * HQ does (league settings + teams, then the week's box scores) and turns it
+ * into matchups with live points, projections and win chances.
+ *
+ * Public leagues are read straight from ESPN (ESPN allows it from the web).
+ * Private leagues need the owner's ESPN sign-in cookies (espn_s2 + SWID); a
+ * browser can't send those to ESPN, so they go through BetKeyper's
+ * `espn-fantasy` relay (supabase/functions/espn-fantasy). The cookies stay on
+ * this device and are only sent along with each request; the relay keeps nothing.
+ */
+import { getCloudClient } from './sync';
+
+const BASE = 'https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons';
+const KEY = 'betkeyper:fantasy';
+
+// ESPN's codes (same tables Game Day HQ uses).
+const SLOT_ORDER = [0, 7, 2, 3, 4, 5, 6, 23, 16, 17];
+const BENCH = new Set([20, 21, 24]);
+const SLOT: Record<number, string> = { 0: 'QB', 2: 'RB', 3: 'RB/WR', 4: 'WR', 5: 'WR/TE', 6: 'TE', 7: 'OP', 16: 'D/ST', 17: 'K', 20: 'BN', 21: 'IR', 23: 'FLEX', 24: 'BN' };
+const POS: Record<number, string> = { 1: 'QB', 2: 'RB', 3: 'WR', 4: 'TE', 5: 'K', 16: 'D/ST' };
+const PRO: Record<number, string> = {
+  1: 'ATL', 2: 'BUF', 3: 'CHI', 4: 'CIN', 5: 'CLE', 6: 'DAL', 7: 'DEN', 8: 'DET', 9: 'GB', 10: 'TEN',
+  11: 'IND', 12: 'KC', 13: 'LV', 14: 'LAR', 15: 'MIA', 16: 'MIN', 17: 'NE', 18: 'NO', 19: 'NYG',
+  20: 'NYJ', 21: 'PHI', 22: 'ARI', 23: 'PIT', 24: 'LAC', 25: 'SF', 26: 'SEA', 27: 'TB', 28: 'WSH',
+  29: 'CAR', 30: 'JAX', 33: 'BAL', 34: 'HOU',
+};
+
+/** Which league and team this device follows (saved on this device). */
+export interface FantasyConfig {
+  leagueId: string;
+  season: number;
+  teamId?: number;
+  /** Private leagues only. */
+  espnS2?: string;
+  swid?: string;
+}
+
+export function loadFantasyConfig(): FantasyConfig | null {
+  try {
+    const raw = globalThis.localStorage?.getItem(KEY);
+    return raw ? (JSON.parse(raw) as FantasyConfig) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveFantasyConfig(c: FantasyConfig | null) {
+  try {
+    if (c) globalThis.localStorage?.setItem(KEY, JSON.stringify(c));
+    else globalThis.localStorage?.removeItem(KEY);
+  } catch {
+    // storage unavailable (private browsing): the tab just asks again next time
+  }
+}
+
+/** The NFL season a date belongs to (Jan-Feb games are last year's season). */
+export function currentSeason(d = new Date()): number {
+  return d.getMonth() < 2 ? d.getFullYear() - 1 : d.getFullYear();
+}
+
+export interface FantasyPlayer {
+  id: number;
+  name: string;
+  pos: string;
+  team: string; // NFL team abbreviation, "KC"
+  pts: number;
+  proj: number;
+  inj: string; // ACTIVE, QUESTIONABLE, OUT…
+  /** Lineup slot: QB, RB, WR, TE, FLEX, D/ST, K, BN. */
+  slot: string;
+}
+
+export interface FantasySide {
+  teamId: number;
+  pts: number;
+  proj: number | null;
+  win: number | null; // ESPN's win probability (0-1)
+  starters: FantasyPlayer[];
+  bench: FantasyPlayer[];
+}
+
+export interface FantasyTeam {
+  id: number;
+  name: string;
+  abbrev: string;
+  wins: number;
+  losses: number;
+  ties: number;
+  pointsFor: number;
+}
+
+export interface FantasyWeek {
+  leagueName: string;
+  week: number;
+  teams: Record<number, FantasyTeam>;
+  matchups: { id: number; home: FantasySide; away: FantasySide }[];
+}
+
+export class FantasyError extends Error {
+  constructor(
+    message: string,
+    public code: 'private' | 'notFound' | 'network' | 'relay',
+  ) {
+    super(message);
+  }
+}
+
+function sideOf(x: any, week: number): FantasySide | null {
+  if (!x) return null;
+  const entries: any[] = x.rosterForCurrentScoringPeriod?.entries || x.rosterForMatchupPeriod?.entries || [];
+  const players = entries.map((e) => {
+    const pe = e.playerPoolEntry || {};
+    const p = pe.player || {};
+    const stats: any[] = p.stats || [];
+    const actual = stats.find((s) => s.statSourceId === 0 && s.scoringPeriodId === week)?.appliedTotal;
+    const proj = stats.find((s) => s.statSourceId === 1 && s.scoringPeriodId === week)?.appliedTotal ?? 0;
+    return {
+      slot: e.lineupSlotId as number,
+      player: {
+        id: e.playerId,
+        name: p.fullName || '?',
+        pos: POS[p.defaultPositionId] || '',
+        team: PRO[p.proTeamId] || '',
+        pts: actual ?? pe.appliedStatTotal ?? 0,
+        proj,
+        inj: p.injuryStatus || 'ACTIVE',
+        slot: SLOT[e.lineupSlotId] ?? '',
+      } as FantasyPlayer,
+    };
+  });
+  const starters = players
+    .filter((p) => !BENCH.has(p.slot))
+    .sort((a, b) => SLOT_ORDER.indexOf(a.slot) - SLOT_ORDER.indexOf(b.slot))
+    .map((p) => p.player);
+  const bench = players.filter((p) => BENCH.has(p.slot)).map((p) => p.player);
+  const num = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : null);
+  return {
+    teamId: x.teamId,
+    pts: num(x.totalPointsLive) ?? starters.reduce((t, p) => t + p.pts, 0),
+    proj: num(x.totalProjectedPointsLive) ?? num(x.totalProjectedPoints),
+    win: num(x.winProbability),
+    starters,
+    bench,
+  };
+}
+
+/** Turns ESPN's two responses into the week's matchups. */
+export function parseFantasy(league: any, box: any): FantasyWeek {
+  const week = league.scoringPeriodId;
+  const mp = league.status?.currentMatchupPeriod || week;
+  const teams: Record<number, FantasyTeam> = {};
+  for (const t of league.teams || []) {
+    const o = t.record?.overall ?? {};
+    teams[t.id] = {
+      id: t.id,
+      name: (t.name || `${t.location || ''} ${t.nickname || ''}`).trim() || `Team ${t.id}`,
+      abbrev: t.abbrev || '',
+      wins: o.wins ?? 0,
+      losses: o.losses ?? 0,
+      ties: o.ties ?? 0,
+      pointsFor: o.pointsFor ?? 0,
+    };
+  }
+  const matchups = (box.schedule || [])
+    .filter((m: any) => m.matchupPeriodId === mp)
+    .map((m: any) => ({ id: m.id, home: sideOf(m.home, week)!, away: sideOf(m.away, week)! }))
+    .filter((m: any) => m.home && m.away);
+  return { leagueName: league.settings?.name || 'Fantasy League', week, teams, matchups };
+}
+
+async function espnGet(url: string, filter?: string): Promise<any> {
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: filter ? { 'x-fantasy-filter': filter } : {} });
+  } catch {
+    throw new FantasyError("Couldn't reach ESPN. Check your connection.", 'network');
+  }
+  if (res.status === 401) throw new FantasyError('This league is private.', 'private');
+  if (res.status === 404) throw new FantasyError('No ESPN league with that ID this season.', 'notFound');
+  if (!res.ok) throw new FantasyError(`ESPN answered ${res.status}. Try again in a minute.`, 'network');
+  return res.json();
+}
+
+/** Private league: through BetKeyper's relay, with this device's ESPN cookies. */
+async function viaRelay(c: FantasyConfig): Promise<{ league: any; box: any }> {
+  const sb = getCloudClient();
+  if (!sb) throw new FantasyError('Sign in to BetKeyper to follow a private league.', 'relay');
+  const { data, error } = await sb.functions.invoke('espn-fantasy', {
+    body: { leagueId: c.leagueId, season: c.season, espnS2: c.espnS2, swid: c.swid },
+  });
+  if (error || !data?.league) {
+    const status = (data as any)?.status;
+    if (status === 401)
+      throw new FantasyError('ESPN turned down your sign-in cookies. Copy fresh ones and save again.', 'private');
+    if (status === 404) throw new FantasyError('No ESPN league with that ID this season.', 'notFound');
+    throw new FantasyError(
+      "Private leagues need BetKeyper's ESPN relay, which isn't switched on yet. Make the league public in ESPN for now.",
+      'relay',
+    );
+  }
+  return data as { league: any; box: any };
+}
+
+/** This week in the league: scores, projections, win chances, every lineup. */
+export async function fetchFantasyWeek(c: FantasyConfig): Promise<FantasyWeek> {
+  if (c.espnS2 && c.swid) {
+    const { league, box } = await viaRelay(c);
+    return parseFantasy(league, box);
+  }
+  const base = `${BASE}/${c.season}/segments/0/leagues/${encodeURIComponent(c.leagueId)}`;
+  const league = await espnGet(`${base}?view=mSettings&view=mTeam&view=mStatus`);
+  const week = league.scoringPeriodId;
+  const mp = league.status?.currentMatchupPeriod || week;
+  const box = await espnGet(
+    `${base}?view=mMatchupScore&view=mBoxscore&view=mScoreboard&scoringPeriodId=${week}`,
+    JSON.stringify({ schedule: { filterMatchupPeriodIds: { value: [mp] } } }),
+  );
+  return parseFantasy(league, box);
+}
+
+/** Win chance for one side: ESPN's own number when given, else from projections. */
+export function winChance(us: FantasySide, them: FantasySide): number {
+  if (us.win !== null && them.win !== null && us.win + them.win > 0) return us.win / (us.win + them.win);
+  const a = us.proj ?? us.pts;
+  const b = them.proj ?? them.pts;
+  return 1 / (1 + Math.exp((-1.7 * (a - b)) / 20));
+}
+
+/** Reads a league ID out of whatever was pasted: the number, or an ESPN league link. */
+export function parseLeagueId(text: string): string | null {
+  const t = text.trim();
+  const m = /leagueId=(\d+)/i.exec(t) ?? /^(\d{3,12})$/.exec(t);
+  return m ? m[1] : null;
+}

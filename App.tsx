@@ -19,6 +19,7 @@ captureReferral();
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AddMode, BetFormScreen } from './src/screens/BetFormScreen';
 import { TicketScreen } from './src/screens/TicketScreen';
+import { FantasyScreen } from './src/screens/FantasyScreen';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
 import { BetsScreen } from './src/screens/BetsScreen';
 import { UpcomingScreen } from './src/screens/UpcomingScreen';
@@ -33,13 +34,14 @@ import { SyncProvider, useSync } from './src/sync';
 import { colors, space } from './src/theme';
 import { Bet } from './src/types';
 
-type Tab = 'dashboard' | 'upcoming' | 'live' | 'bets' | 'settings';
+type Tab = 'dashboard' | 'upcoming' | 'live' | 'bets' | 'fantasy' | 'settings';
 
 const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: 'dashboard', label: 'Dashboard', icon: '▦' },
   { key: 'upcoming', label: 'Upcoming', icon: '◷' },
   { key: 'live', label: 'Live', icon: '◉' },
   { key: 'bets', label: 'Past', icon: '☰' },
+  { key: 'fantasy', label: 'Fantasy', icon: '🏈' },
   { key: 'settings', label: 'Profile', icon: '👤' },
 ];
 
@@ -295,6 +297,7 @@ function Main() {
         {tab === 'upcoming' && <UpcomingScreen onEditBet={openBet} onOpenLive={() => goTo('live')} />}
         {tab === 'live' && <LiveScreen onEditBet={openBet} />}
         {tab === 'bets' && <BetsScreen onEditBet={openBet} />}
+        {tab === 'fantasy' && <FantasyScreen />}
         {tab === 'settings' && <SettingsScreen onAddBet={startAdd} onEditBet={openBet} />}
       </View>
 
