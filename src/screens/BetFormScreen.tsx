@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -25,11 +24,12 @@ import {
 import { deriveTrackerUrl } from '../qr';
 import { duplicateMessage, findDuplicate, sameTicket } from '../dupes';
 import { gradeIfFinished } from '../live';
+import { UploadQuips } from '../components/UploadQuips';
 import { cheer } from '../cheer';
 import { canScanInCloud } from '../cloudScan';
 import { openPlans, refreshScanStatus, useScanStatus } from '../scanStatus';
 import { readSlip, SlipRead } from '../readSlip';
-import { PickedImage, PickSource, pickSlipImages, ScanError, ScannedBet } from '../scan';
+import { MAX_PHOTOS, PickedImage, PickSource, pickSlipImages, ScanError, ScannedBet } from '../scan';
 import { useStore } from '../store';
 import { colors, radius, space, statusColor } from '../theme';
 import { Bet, BetStatus, BetType, GameRef, Market, ParlayLeg } from '../types';
@@ -430,6 +430,11 @@ export function BetFormScreen({
     try {
       const images = await pickSlipImages(source);
       if (!images.length) return;
+      if (images.dropped)
+        notify(
+          `Up to ${MAX_PHOTOS} photos at a time`,
+          `Reading the first ${MAX_PHOTOS}. Upload the other ${images.dropped} after these are done.`,
+        );
       if (images.length > 1) {
         await scanBatch(images);
         return;
@@ -496,32 +501,38 @@ export function BetFormScreen({
   const scanBatch = async (images: PickedImage[]) => {
     cancelled.current = false;
     setBatch({ total: images.length, done: 0, items: [] });
-    const items: BatchItem[] = [];
-    for (let i = 0; i < images.length; i++) {
-      if (cancelled.current) return;
-      try {
-        const res = await readSlip(images[i].data, settings.anthropicApiKey, images[i].screenshot);
-        if (res.limitReached) setShowCap(true);
-        res.bets.forEach((b) => {
-          const trackerUrl =
-            (res.bets.length === 1 && res.qr) || deriveTrackerUrl(b.book, b.notes, bets);
-          const asBet = scannedToBet(b);
-          items.push({
-            photo: i + 1,
-            bet: b,
-            trackerUrl,
-            ready: asBet ? { ...asBet, trackerUrl: trackerUrl || undefined } : undefined,
+    // Read 3 photos at a time; results stay in photo order.
+    const perPhoto: BatchItem[][] = images.map(() => []);
+    let next = 0;
+    let done = 0;
+    const flat = () => perPhoto.flat();
+    const worker = async () => {
+      while (next < images.length && !cancelled.current) {
+        const i = next++;
+        try {
+          const res = await readSlip(images[i].data, settings.anthropicApiKey, images[i].screenshot);
+          if (res.limitReached) setShowCap(true);
+          perPhoto[i] = res.bets.map((b) => {
+            const trackerUrl =
+              (res.bets.length === 1 && res.qr) || deriveTrackerUrl(b.book, b.notes, bets);
+            const asBet = scannedToBet(b);
+            return {
+              photo: i + 1,
+              bet: b,
+              trackerUrl,
+              ready: asBet ? { ...asBet, trackerUrl: trackerUrl || undefined } : undefined,
+            };
           });
-        });
-      } catch (e) {
-        items.push({
-          photo: i + 1,
-          error: e instanceof Error ? e.message : 'Something went wrong.',
-        });
+        } catch (e) {
+          perPhoto[i] = [{ photo: i + 1, error: e instanceof Error ? e.message : 'Something went wrong.' }];
+        }
+        done++;
+        if (!cancelled.current) setBatch({ total: images.length, done, items: flat() });
       }
-      if (cancelled.current) return;
-      setBatch({ total: images.length, done: i + 1, items: [...items] });
-    }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    if (cancelled.current) return;
+    const items = flat();
     refreshCredit();
     // Tickets whose games are already over get graded before you submit.
     setBatch({ total: images.length, done: images.length, items: [...items], grading: true });
@@ -662,7 +673,7 @@ export function BetFormScreen({
           </Pressable>
           <Text style={styles.headerTitle}>
             {reading
-              ? `Reading ${batch.done + 1} of ${batch.total}…`
+              ? `Reading ${batch.done} of ${batch.total}…`
               : batch.grading
                 ? 'Checking scores…'
                 : 'Review & Submit'}
@@ -670,19 +681,12 @@ export function BetFormScreen({
           <View style={{ width: 40 }} />
         </View>
         <ScrollView contentContainerStyle={styles.container}>
-          {reading ? (
-            <View style={styles.scanning}>
-              <ActivityIndicator color={colors.accent} />
-              <Text style={styles.scanText}>
-                Reading photo {batch.done + 1} of {batch.total}…
-              </Text>
-            </View>
-          ) : null}
-          {batch.grading ? (
-            <View style={styles.scanning}>
-              <ActivityIndicator color={colors.accent} />
-              <Text style={styles.scanText}>Grading tickets whose games are already over…</Text>
-            </View>
+          {busy ? (
+            <UploadQuips
+              done={batch.done}
+              total={batch.total}
+              note={batch.grading ? 'Grading tickets whose games are already over…' : undefined}
+            />
           ) : null}
           {busy ? (
             <Button
@@ -829,13 +833,7 @@ export function BetFormScreen({
           <View style={[styles.scanBox, formMode === 'scan' && styles.scanBoxBig]}>
             {scanning ? (
               <View>
-                <View style={styles.scanning}>
-                  <ActivityIndicator color={colors.accent} />
-                  <Text style={styles.scanText}>
-                    Reading your bet slip…
-                    {settings.anthropicApiKey ? '' : ' (the first scan takes a few extra seconds)'}
-                  </Text>
-                </View>
+                <UploadQuips done={0} total={1} note="Reading your bet slip…" />
                 <Button title="Cancel upload" variant="secondary" onPress={cancelUpload} />
               </View>
             ) : (

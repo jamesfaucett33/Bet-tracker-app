@@ -91,7 +91,16 @@ export function looksLikeScreenshot(asset: ImagePicker.ImagePickerAsset, source:
  * Opens the camera (one photo) or the photo library (pick as many as you
  * like) and returns each photo as a JPEG (base64), marked when it's a screenshot.
  */
-export async function pickSlipImages(source: PickSource): Promise<PickedImage[]> {
+/** Most photos read in one upload. */
+export const MAX_PHOTOS = 25;
+
+/**
+ * Photos picked for reading (at most MAX_PHOTOS; Safari ignores the picker's
+ * limit, so extras are dropped here). `dropped` = how many were left out.
+ */
+export async function pickSlipImages(
+  source: PickSource,
+): Promise<PickedImage[] & { dropped?: number }> {
   if (source === 'camera') {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) throw new Error('Camera permission is needed to scan a bet slip.');
@@ -103,12 +112,13 @@ export async function pickSlipImages(source: PickSource): Promise<PickedImage[]>
           mediaTypes: ['images'],
           quality: 1,
           allowsMultipleSelection: true,
-          selectionLimit: 25,
+          selectionLimit: MAX_PHOTOS,
         });
   if (result.canceled || !result.assets?.length) return [];
-  const out: PickedImage[] = [];
-  for (const asset of result.assets)
+  const out: PickedImage[] & { dropped?: number } = [];
+  for (const asset of result.assets.slice(0, MAX_PHOTOS))
     out.push({ data: await toJpeg(asset), screenshot: looksLikeScreenshot(asset, source) });
+  out.dropped = Math.max(0, result.assets.length - MAX_PHOTOS);
   return out;
 }
 
