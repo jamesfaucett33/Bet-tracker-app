@@ -4,6 +4,7 @@ import { betChance, legChance } from './chance';
 import { betGame, betMarkets, legGame } from './markets';
 import { americanToDecimal, decimalToAmerican, isValidAmerican } from './odds';
 import { useStore } from './store';
+import { TEAMS_BY_LEAGUE, LEAGUES } from './teamThemes';
 import { Bet, GameRef, LegResult, Market, PlayerStat } from './types';
 
 /**
@@ -926,14 +927,46 @@ function needsLegCheck(b: Bet): boolean {
  */
 export function betLegRefs(bet: Bet): (GameRef | undefined)[] {
   const markets = betMarkets(bet);
-  const whole = betGame(bet);
+  const whole = withLeague(betGame(bet));
   return markets.map((m, i) => {
-    const stored = bet.legs?.[i]?.game;
-    if (stored) return stored;
-    const fromLeg = legGame(m.label, m.market, bet.sport);
+    const stored = withLeague(bet.legs?.[i]?.game);
+    // A leg's own game only when it names both teams; otherwise the ticket's game.
+    if (stored && stored.away && stored.home) return stored;
+    const fromLeg = withLeague(legGame(m.label, m.market, bet.sport));
     if (fromLeg && fromLeg.away && fromLeg.home) return fromLeg; // leg names its own game
-    return whole ?? fromLeg;
+    return whole ?? stored ?? fromLeg;
   });
+}
+
+/**
+ * A game whose league isn't one ESPN knows by that name ("Football", "Pro
+ * Football", "Other"): work it out from the sport word, else from the teams.
+ */
+function withLeague(g: GameRef | undefined): GameRef | undefined {
+  if (!g || LEAGUE_PATHS[g.league?.toUpperCase?.() ?? '']) return g;
+  const sport = String(g.league ?? '').toLowerCase();
+  const word = /college|ncaa/.test(sport)
+    ? /basket/.test(sport) ? 'NCAAB' : /foot/.test(sport) ? 'NCAAF' : ''
+    : /foot/.test(sport) ? 'NFL'
+    : /basket/.test(sport) ? 'NBA'
+    : /base/.test(sport) ? 'MLB'
+    : /hockey/.test(sport) ? 'NHL'
+    : '';
+  if (word) return { ...g, league: word };
+  // By team: the one league both named teams play in.
+  const hits = LEAGUES.filter((lg) =>
+    [g.away, g.home]
+      .filter(Boolean)
+      .every((name) =>
+        TEAMS_BY_LEAGUE[lg].some((t) => {
+          const n = norm(name);
+          const full = norm(t.name);
+          const nick = full.split(' ').pop()!;
+          return n === full || n === norm(t.abbr) || ` ${n} `.includes(` ${nick} `);
+        }),
+      ),
+  );
+  return hits.length === 1 ? { ...g, league: hits[0] } : g;
 }
 
 // ---------- provider ----------
@@ -1002,7 +1035,8 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           const refs = betLegRefs(bet);
           const legGames: (LiveGame | undefined)[] = [];
           const found: (string | null)[] = [];
-          for (const ref of refs) {
+          const pinRefs = [...refs]; // the game each found leg was matched on
+          for (const [ri, ref] of refs.entries()) {
             if (!ref) {
               legGames.push(undefined);
               found.push(null);
@@ -1017,6 +1051,22 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
               eventIds.current.set(k, eventId);
               if (eventId === null) notFoundAt.current.set(k, Date.now());
             }
+            // A leg's game that can't be found: try the ticket's game instead.
+            let league = ref.league;
+            const whole = withLeague(betGame(bet));
+            if (!eventId && whole && gameKey(whole, bet.date) !== gameKey(ref, bet.date)) {
+              const wk = gameKey(whole, bet.date) + (bet.dateGuessed ? '~' : '');
+              let wid = eventIds.current.get(wk);
+              if (wid === undefined) {
+                wid = await findEventId(whole, bet.date, !!bet.dateGuessed);
+                eventIds.current.set(wk, wid);
+              }
+              if (wid) {
+                eventId = wid;
+                league = whole.league;
+                pinRefs[ri] = whole;
+              }
+            }
             found.push(eventId ?? null);
             if (!eventId) {
               legGames.push(undefined);
@@ -1024,7 +1074,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
             }
             let live = byEvent.get(eventId);
             if (!live) {
-              live = await fetchLiveGame(ref.league, eventId);
+              live = await fetchLiveGame(league, eventId);
               byEvent.set(eventId, live);
             }
             if (live.state === 'in') anyLive = true;
@@ -1086,14 +1136,14 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           if (latest.legs?.length) {
             const legs = latest.legs.map((l, i) => {
               let leg = l;
-              if (found[i] && refs[i] && !l.game?.eventId)
-                leg = { ...leg, game: { ...refs[i]!, eventId: found[i]! } };
+              if (found[i] && pinRefs[i] && !l.game?.eventId)
+                leg = { ...leg, game: { ...pinRefs[i]!, eventId: found[i]! } };
               if (results[i] && l.result !== results[i]) leg = { ...leg, result: results[i] };
               return leg;
             });
             if (legs.some((l, i) => l !== latest.legs![i])) updated = { ...latest, legs };
-          } else if (found[0] && refs[0] && !latest.game?.eventId) {
-            updated = { ...latest, game: { ...refs[0], eventId: found[0] } };
+          } else if (found[0] && pinRefs[0] && !latest.game?.eventId) {
+            updated = { ...latest, game: { ...pinRefs[0]!, eventId: found[0] } };
           }
           const decision = autoSettle(latest, legGames);
           if (decision && 'status' in decision) {
