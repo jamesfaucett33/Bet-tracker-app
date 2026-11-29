@@ -51,7 +51,7 @@ export function BetCard({ bet, onPress }: { bet: Bet; onPress: () => void }) {
             {[bet.sport, bet.betType, bet.book].filter(Boolean).join(' · ')}
           </Text>
           <Text style={[styles.status, { color: statusColor[bet.status] }]}>
-            {STATUS_LABEL[bet.status]}
+            {bet.ticketVoid ? 'VOID' : STATUS_LABEL[bet.status]}
           </Text>
         </View>
 

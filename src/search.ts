@@ -35,7 +35,7 @@ export function ticketSearchText(b: Bet): string {
     n > 1 ? `parlay ${n}-leg ${n}leg ${n}legs ${n} leg legs` : 'single straight 1-leg',
     sameGame ? 'sgp same game parlay same-game' : '',
     b.betType === 'Teaser' ? 'teaser' : '',
-    legs.some((l) => l.voided || l.result === 'void') ? 'void voided dnp' : '',
+    b.ticketVoid || legs.some((l) => l.voided || l.result === 'void') ? 'void voided dnp' : '',
     b.odds ? formatOdds(b.odds) : '',
     `$${b.stake}`,
     `${b.stake}`,

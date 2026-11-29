@@ -134,6 +134,7 @@ export function BetFormScreen({
   };
   const [book, setBook] = useState(bet?.book ?? settings.books[0] ?? '');
   const [status, setStatus] = useState<BetStatus>(bet?.status ?? 'pending');
+  const [ticketVoid, setTicketVoid] = useState(!!bet?.ticketVoid);
   const [notes, setNotes] = useState(bet?.notes ?? '');
   const [decidedBy, setDecidedBy] = useState(bet?.decidedBy ?? '');
   const [legs, setLegs] = useState<LegDraft[]>(
@@ -327,7 +328,8 @@ export function BetFormScreen({
       book: book.trim(),
       ...((bet?.operator ?? scannedOperator) ? { operator: bet?.operator ?? scannedOperator } : {}),
       status,
-      ...(bet?.settledBy && status === bet.status ? { settledBy: bet.settledBy } : {}),
+      ...(bet?.settledBy && status === bet.status && ticketVoid === !!bet.ticketVoid ? { settledBy: bet.settledBy } : {}),
+      ...(ticketVoid && status === 'push' ? { ticketVoid: true } : {}),
       notes: notes.trim() || undefined,
       decidedBy: betType === 'Future' && decidedBy.trim() ? decidedBy.trim() : undefined,
       legs: finalLegs,
@@ -1262,16 +1264,23 @@ export function BetFormScreen({
               </>
             ) : null}
             <Text style={styles.label}>Result</Text>
-            <Segmented<BetStatus>
-              value={status}
-              onChange={setStatus}
+            <Segmented<BetStatus | 'void'>
+              value={ticketVoid ? 'void' : status}
+              onChange={(v) => {
+                setTicketVoid(v === 'void');
+                setStatus(v === 'void' ? 'push' : v);
+              }}
               options={[
                 { value: 'pending', label: 'Open' },
                 { value: 'won', label: 'Won' },
                 { value: 'lost', label: 'Lost' },
                 { value: 'push', label: 'Push' },
+                { value: 'void', label: 'Void' },
               ]}
             />
+            {ticketVoid ? (
+              <Text style={styles.voidHint}>Voided by the book: your wager comes back, like a push.</Text>
+            ) : null}
             <View style={[styles.statusBar, { backgroundColor: statusColor[status] }]} />
             {settings.unitSize > 0 ? (
               <Pressable
@@ -1436,6 +1445,7 @@ const styles = StyleSheet.create({
   },
   submitCount: { color: colors.text, fontSize: 20, fontWeight: '900' },
   submitSub: { color: colors.textDim, fontSize: 14, marginTop: 4 },
+  voidHint: { color: colors.textDim, fontSize: 13, marginTop: 6 },
   mathNote: { color: colors.toPlay, fontSize: 14, fontWeight: '700', marginTop: 6, lineHeight: 19 },
   dupeBtn: {
     alignSelf: 'flex-start',

@@ -143,6 +143,8 @@ export interface Bet {
   toWin?: number;
   /** 'auto' when the app settled it from the game's final stats. */
   settledBy?: 'auto';
+  /** The whole ticket was voided by the book (stake back, shown as VOID; status is push). */
+  ticketVoid?: boolean;
   /** No date was printed on the slip, so today's date was filled in. */
   dateGuessed?: boolean;
   /**

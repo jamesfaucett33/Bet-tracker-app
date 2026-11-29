@@ -76,7 +76,7 @@ export function CompactBet({
     const profit = betProfit(bet);
     right = {
       text:
-        bet.status === 'push' ? 'PUSH' : formatAmount(profit, settings, { sign: true }),
+        bet.status === 'push' ? (bet.ticketVoid ? 'VOID' : 'PUSH') : formatAmount(profit, settings, { sign: true }),
       color: bet.status === 'push' ? statusColor.push : profitColor(profit),
     };
   } else {
