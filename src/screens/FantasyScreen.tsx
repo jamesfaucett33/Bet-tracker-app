@@ -10,6 +10,7 @@ import {
   FantasySide,
   FantasyWeek,
   loadFantasyConfig,
+  loadFantasyFromAccount,
   parseLeagueId,
   saveFantasyConfig,
   winChance,
@@ -43,6 +44,21 @@ export function FantasyScreen() {
   const [error, setError] = useState<FantasyError | null>(null);
   const [loading, setLoading] = useState(false);
   const [editing, setEditing] = useState(false);
+  // Connected on another device? Pick it up from the account.
+  const [checkingAccount, setCheckingAccount] = useState(!cfg);
+  useEffect(() => {
+    if (cfg) return;
+    let live = true;
+    loadFantasyFromAccount().then((c) => {
+      if (!live) return;
+      if (c) setCfg(c);
+      setCheckingAccount(false);
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const load = useCallback(async (c: FantasyConfig) => {
     setLoading(true);
@@ -73,6 +89,13 @@ export function FantasyScreen() {
     }
     return s;
   }, [bets]);
+
+  if (!cfg && checkingAccount)
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator color={colors.accent} />
+      </View>
+    );
 
   if (!cfg || editing)
     return (
@@ -426,7 +449,8 @@ function ConnectView({
             Easiest: make the league public in ESPN (League → Settings → Basic Settings → "Make League Viewable to
             Public"), and leave these blank.{'\n\n'}Or, on a computer signed in to fantasy.espn.com, copy the{' '}
             <Text style={{ fontWeight: '800' }}>espn_s2</Text> and <Text style={{ fontWeight: '800' }}>SWID</Text>{' '}
-            cookies (browser settings → site data). They stay on this phone and are only sent to read your league.
+            cookies (browser settings → site data). They're saved to your BetKeyper account, private to you, so your
+            other devices connect too. They're only ever used to read your league.
           </Text>
           <Field label="espn_s2" value={s2} onChangeText={setS2} autoCapitalize="none" autoCorrect={false} />
           <Field label="SWID" value={swid} onChangeText={setSwid} autoCapitalize="none" autoCorrect={false} placeholder="{XXXXXXXX-XXXX-…}" />

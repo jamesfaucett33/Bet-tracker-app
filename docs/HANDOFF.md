@@ -66,7 +66,7 @@ Everything in `docs/SESSION_NOTES.md` "Live now", plus (latest): account require
 
 **Blocked on ONE thing: a Supabase deploy (needs James's Supabase login).** This cloud session has no Supabase access, no Chrome tools, and no Remote Control link to James's computer (James declined giving a Supabase token here; that's fine). Do it with a Claude that runs ON his computer (desktop app / Claude in Chrome), or turn on Remote Control (Claude desktop app → Settings → Claude Code → Remote Control) so a session can run commands there. Steps, project `zielynjbewfhoerigbzm`:
 1. Edge Functions → Deploy a new function → Via Editor → name `espn-fantasy` → paste `supabase/functions/espn-fantasy/index.ts` → Deploy (no secrets). Needed for PRIVATE ESPN leagues in the Fantasy tab (James's league is private and he can't make it public).
-2. SQL Editor → run `supabase/setup-plans.sql` (adds `scan_retakes`; safe to re-run).
+2. SQL Editor → run `supabase/setup-plans.sql` (adds `scan_retakes`) and `supabase/setup-fantasy.sql` (fantasy league saved to the account so it follows you to every device). Both safe to re-run.
 3. Edge Functions → `scan-slip` → replace code with `supabase/functions/scan-slip/index.ts` → Deploy. Turns on: cheaper reader chain (Haiku → Sonnet → retake → Opus), casino names on retail tickets (venue → book, Caesars kept as `operator`), official player spellings.
 Then: James connects Fantasy (🏈 tab → league ID + "My league is private" → espn_s2 + SWID from Game Day HQ's config.json on his PC), and rescans a few slips; check `scan_costs` for which model read each.
 

@@ -6,8 +6,10 @@
  * Public leagues are read straight from ESPN (ESPN allows it from the web).
  * Private leagues need the owner's ESPN sign-in cookies (espn_s2 + SWID); a
  * browser can't send those to ESPN, so they go through BetKeyper's
- * `espn-fantasy` relay (supabase/functions/espn-fantasy). The cookies stay on
- * this device and are only sent along with each request; the relay keeps nothing.
+ * `espn-fantasy` relay (supabase/functions/espn-fantasy); the relay keeps nothing.
+ * The connection (league, team, sign-in) is also saved to the person's own
+ * BetKeyper account (fantasy_connections, owner-only), so every device they
+ * sign in on picks it up.
  */
 import { getCloudClient } from './sync';
 
@@ -51,6 +53,70 @@ export function saveFantasyConfig(c: FantasyConfig | null) {
     else globalThis.localStorage?.removeItem(KEY);
   } catch {
     // storage unavailable (private browsing): the tab just asks again next time
+  }
+  void saveToAccount(c);
+}
+
+/**
+ * Saves the connection to the signed-in BetKeyper account (private to the
+ * owner: row-level security), so every device the person signs in on picks it
+ * up. Quietly does nothing when signed out or before the table exists.
+ */
+async function saveToAccount(c: FantasyConfig | null) {
+  try {
+    const sb = getCloudClient();
+    if (!sb) return;
+    const { data } = await sb.auth.getSession();
+    const uid = data.session?.user.id;
+    if (!uid) return;
+    if (!c) {
+      await sb.from('fantasy_connections').delete().eq('user_id', uid);
+      return;
+    }
+    await sb.from('fantasy_connections').upsert(
+      {
+        user_id: uid,
+        provider: 'espn',
+        league_id: c.leagueId,
+        season: c.season,
+        team_id: c.teamId ?? null,
+        espn_s2: c.espnS2 ?? null,
+        swid: c.swid ?? null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' },
+    );
+  } catch {
+    // offline: the next save tries again
+  }
+}
+
+/** The league saved to this person's account (from another device), if any. */
+export async function loadFantasyFromAccount(): Promise<FantasyConfig | null> {
+  try {
+    const sb = getCloudClient();
+    if (!sb) return null;
+    const { data: s } = await sb.auth.getSession();
+    if (!s.session) return null;
+    const { data, error } = await sb
+      .from('fantasy_connections')
+      .select('league_id, season, team_id, espn_s2, swid')
+      .maybeSingle();
+    if (error || !data?.league_id) return null;
+    const c: FantasyConfig = {
+      leagueId: String(data.league_id),
+      season: Number(data.season) || currentSeason(),
+      ...(data.team_id !== null && data.team_id !== undefined ? { teamId: Number(data.team_id) } : {}),
+      ...(data.espn_s2 && data.swid ? { espnS2: data.espn_s2, swid: data.swid } : {}),
+    };
+    try {
+      globalThis.localStorage?.setItem(KEY, JSON.stringify(c));
+    } catch {
+      // keep it in memory only
+    }
+    return c;
+  } catch {
+    return null;
   }
 }
 
