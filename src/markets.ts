@@ -67,8 +67,22 @@ const cleanName = (s: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+/**
+ * Drops the game a ticket tacks onto a pick, so it isn't read as part of a
+ * player's name: "…, Philadelphia Eagles at Dallas Cowboys",
+ * "… (PHI @ DAL)", "… - Eagles vs Cowboys".
+ */
+export function dropMatchup(text: string): string {
+  const vs = String.raw`\s(?:at|@|vs\.?|v\.?)\s`;
+  return text
+    .replace(new RegExp(String.raw`\(([^()]*${vs}[^()]*)\)`, 'gi'), ' ')
+    .replace(new RegExp(String.raw`(?:,|\s[-–|]\s)[^,]*${vs}[^,]*$`, 'i'), ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function parseMarket(text: string): Market | undefined {
-  const t = text.trim();
+  const t = dropMatchup(text.trim());
   if (!t || !isGradeable(t)) return undefined;
 
   // "Kansas City Chiefs Team Total Over 24.5"

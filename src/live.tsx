@@ -200,8 +200,8 @@ async function scoreboard(path: string, date: string): Promise<any> {
 }
 
 /**
- * Finds the ESPN event for a game from the bet date through the following
- * week (parlays often span several days). Both teams must match when both are
+ * Finds the ESPN event for a game from the bet date through the next two
+ * weeks (parlays often span several days). Both teams must match when both are
  * known; with only one team, its next game is used.
  */
 export async function findEventId(
@@ -215,7 +215,7 @@ export async function findEventId(
   // game nearest that day, looking back a week as well as ahead.
   const offsets = dateGuessed
     ? [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6, -7]
-    : [0, 1, 2, 3, 4, 5, 6, -1];
+    : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, -1];
   for (const offset of offsets) {
     const data = await scoreboard(path, ymd(betDate, offset));
     for (const ev of data.events ?? []) {
@@ -580,6 +580,8 @@ export function gradeMarket(market: Market | undefined, game: LiveGame | undefin
   if (market.kind === 'player' && market.periods) {
     // "In each quarter": every quarter has to reach the line on its own.
     const row = game.quarterStats.get(shortKey(market.player));
+    if (!row && final && playerStatus(game, market.player) === 'unknown')
+      return { current: null, target: market.line, state: 'unknown', text: 'Player not found' };
     const valueIn = (q: number) => {
       if (!row) return 0;
       const i = q - 1;
@@ -621,6 +623,10 @@ export function gradeMarket(market: Market | undefined, game: LiveGame | undefin
 
   if (market.kind === 'player') {
     const key = findPlayerKey(game, market.player);
+    // A name the app can't find anywhere in the game (box score, roster,
+    // injury report) is never graded as a miss: it's left for you to check.
+    if (!key && final && playerStatus(game, market.player) === 'unknown')
+      return { current: null, target: market.line, state: 'unknown', text: 'Player not found' };
     // Not in the box score counts as 0. If he was inactive, mark the leg void
     // on the ticket (Bet details) and it's dropped instead.
     const stats = key ? game.players.get(key) : undefined;
@@ -944,8 +950,19 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
             // The app graded this one itself: grade it again from the final
             // stats and fix the result if it comes out different.
             if (latest.settledBy === 'auto') {
+              // Leg results as they grade now (a leg it can't be sure of is cleared).
+              if (latest.legs?.length && latest.legs.some((l, i) => l.result !== results[i]))
+                fixed = {
+                  ...fixed,
+                  legs: latest.legs.map((l, i) =>
+                    l.result === results[i] ? l : { ...l, result: results[i] },
+                  ),
+                };
               const again = autoSettle({ ...fixed, status: 'pending' }, legGames);
-              if (again && 'status' in again && again.status !== latest.status)
+              // No longer sure how it ended: back to open, so it asks for your call.
+              if (again && 'review' in again)
+                fixed = { ...fixed, status: 'pending', settledBy: undefined };
+              else if (again && 'status' in again && again.status !== latest.status)
                 fixed = {
                   ...fixed,
                   status: again.status,
@@ -1097,7 +1114,7 @@ export function betPhase(bet: Bet, legGames?: (LiveGame | undefined)[]): BetPhas
   if (found.length && found.every((g) => g.state === 'post')) return 'settle';
   if (found.some((g) => g.state === 'post')) return 'live';
   // No game found at all, well after the bet date: it isn't coming.
-  if (!found.length && daysOld > 7) return 'settle';
+  if (!found.length && daysOld > 16) return 'settle';
   return 'upcoming';
 }
 
