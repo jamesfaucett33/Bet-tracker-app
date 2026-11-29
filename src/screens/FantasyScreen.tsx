@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, Card, Field, SectionTitle, notify } from '../components/ui';
 import {
   currentSeason,
@@ -392,8 +392,31 @@ function ConnectView({
         placeholder="e.g. 12345678 or the league's web address"
         autoCapitalize="none"
         autoCorrect={false}
-        hint="On espn.com, open your league: the number after leagueId= in the address."
+        hint="Paste the whole link or just the number. Not sure where it is? See below."
       />
+      <Card style={{ marginBottom: space.md }}>
+        <Text style={styles.howTitle}>How to find your league ID</Text>
+        {[
+          ['1', 'Tap "Open ESPN Fantasy" below. It opens in your browser (Safari), not the ESPN app.'],
+          ['2', 'Sign in to ESPN if it asks, then tap your league so its page is showing.'],
+          ['3', 'Tap the web address at the top of the screen and copy it. It has leagueId= in it, for example …league?leagueId=12345678'],
+          ['4', 'Come back here and paste it in the box above. BetKeyper finds the ID in the link for you.'],
+        ].map(([n, t]) => (
+          <View key={n} style={styles.step}>
+            <Text style={styles.stepNum}>{n}</Text>
+            <Text style={styles.stepText}>{t}</Text>
+          </View>
+        ))}
+        <Text style={styles.stepNote}>
+          On a computer: open your league on fantasy.espn.com. The ID is the number after leagueId= in the address bar.
+        </Text>
+        <Button
+          title="Open ESPN Fantasy"
+          variant="secondary"
+          onPress={() => Linking.openURL('https://fantasy.espn.com/football/')}
+          style={{ marginTop: space.md }}
+        />
+      </Card>
       <Pressable onPress={() => setPriv((v) => !v)} accessibilityRole="button" style={{ marginBottom: space.md }}>
         <Text style={styles.link}>{priv ? '▾ Private league sign-in' : '▸ My league is private'}</Text>
       </Pressable>
@@ -479,6 +502,22 @@ const styles = StyleSheet.create({
     marginBottom: space.sm,
   },
   benchBtn: { alignItems: 'center', paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: colors.border + '55' },
+  howTitle: { color: colors.text, fontSize: 16, fontWeight: '900', marginBottom: space.sm },
+  step: { flexDirection: 'row', gap: space.sm, marginBottom: space.sm },
+  stepNum: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: colors.accent,
+    color: colors.bg,
+    fontSize: 13,
+    fontWeight: '900',
+    textAlign: 'center',
+    lineHeight: 22,
+    overflow: 'hidden',
+  },
+  stepText: { flex: 1, color: colors.textDim, fontSize: 14, lineHeight: 20 },
+  stepNote: { color: colors.textFaint, fontSize: 13, lineHeight: 18, marginTop: space.xs },
   foot: { color: colors.textFaint, fontSize: 12, textAlign: 'center', marginTop: space.sm },
   connectTitle: { color: colors.text, fontSize: 22, fontWeight: '900' },
   connectText: { color: colors.textDim, fontSize: 14, lineHeight: 20 },
