@@ -86,6 +86,8 @@ export function DashboardScreen({
   const live = open.filter((b) => phaseOf(b) === 'live');
   const upcoming = open.filter((b) => phaseOf(b) === 'upcoming');
   const toSettle = open.filter((b) => phaseOf(b) === 'settle');
+  // Still riding = games live or still to play (finished tickets waiting on your call aren't).
+  const riding = [...live, ...upcoming];
   const sum = (list: Bet[], f: (b: Bet) => number) => list.reduce((s, b) => s + f(b), 0);
 
   const streak = useMemo(() => streaks(bets), [bets]);
@@ -228,15 +230,15 @@ export function DashboardScreen({
         >
           <View style={{ flex: 1 }}>
             <Text style={styles.tableLabel}>Riding right now ›</Text>
-            <Text style={styles.tableValue}>{money(sum(open, (b) => b.stake))}</Text>
+            <Text style={styles.tableValue}>{money(sum(riding, (b) => b.stake))}</Text>
             <Text style={styles.tableSub}>
-              {open.length} open ticket{open.length === 1 ? '' : 's'}
+              {riding.length} open ticket{riding.length === 1 ? '' : 's'}
             </Text>
           </View>
           <View style={{ alignItems: 'flex-end' }}>
             <Text style={styles.tableLabel}>Could win</Text>
             <Text style={[styles.tableValue, { color: colors.money }]}>
-              {money(sum(open, betToWin))}
+              {money(sum(riding, betToWin))}
             </Text>
             <Text style={styles.tableSub}>if everything cashes 🙏</Text>
           </View>
@@ -271,8 +273,8 @@ export function DashboardScreen({
             accessibilityRole="button"
           >
             <Text style={styles.settleNoteText}>
-              ✍️ {toSettle.length} ticket{toSettle.length === 1 ? '' : 's'} finished but need your
-              call · tap to settle
+              ✍️ {toSettle.length} ticket{toSettle.length === 1 ? '' : 's'} ({money(sum(toSettle, (b) => b.stake))}) finished but
+              need your call · tap to settle
             </Text>
           </Pressable>
         ) : null}
