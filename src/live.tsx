@@ -63,6 +63,12 @@ export interface LiveGame {
   doubtPlayers: Set<string>;
   /** Both teams' rosters (normalized names), loaded once the game is final. */
   rosterPlayers: Set<string>;
+  /**
+   * The official game-day lists (ESPN, from the teams' inactives report):
+   * who dressed (played, even with zero stats) and who was inactive. Null
+   * when ESPN doesn't have them; then nobody is voided on a guess.
+   */
+  gameDay: { played: Set<string>; dnp: Set<string> } | null;
   /** Per-quarter yards / catches from the play-by-play, keyed "c lamb" (initial + last name). */
   quarterStats: Map<string, { recYds: number[]; rushYds: number[]; receptions: number[] }>;
   league: string;
@@ -99,15 +105,17 @@ export interface LegProgress {
 }
 
 /**
- * A player prop where the player isn't in the box score. Ruled out (injury
- * report, injured reserve, suspended): the leg is void, as the books grade
- * it. Anyone else is left for you to check rather than guessed.
+ * A player prop where the player isn't in the box score. Inactive on the
+ * official game-day list (or not on the game-day roster): the leg is void, as
+ * the books grade it. On the active list: he played, so it counts as 0. With
+ * no game-day list, it's left for you to check rather than guessed.
  */
 function absentPlayer(game: LiveGame, name: string, line: number): LegProgress | null {
   const status = playerStatus(game, name);
-  if (status === 'out')
+  // Inactive on game day (or not on the game-day roster): the books void it.
+  if (status === 'dnp')
     return { current: null, target: line, state: 'push', text: "Didn't play: void", dnp: true };
-  if (game.state !== 'post') return null;
+  if (status === 'played' || game.state !== 'post') return null; // played: counts as 0
   if (status === 'unknown')
     return { current: null, target: line, state: 'unknown', text: 'Player not found' };
   return { current: null, target: line, state: 'unknown', text: 'No stats: did he play?' };
@@ -244,16 +252,12 @@ export async function findEventId(
   return null;
 }
 
-type Roster = { names: string[]; out: string[] };
+type Roster = { names: string[]; byId: Map<string, string> };
 const rosters = new Map<string, Promise<Roster>>(); // "path|teamId" -> normalized names
 
-/**
- * A team's roster (normalized names), fetched once per session, plus who is
- * listed Out / on Injured Reserve / suspended there (IR players aren't on a
- * game's injury report, but they don't play).
- */
+/** A team's roster (normalized names, and by ESPN player id), fetched once per session. */
 function teamRoster(path: string, teamId: string): Promise<Roster> {
-  if (!teamId) return Promise.resolve({ names: [], out: [] });
+  if (!teamId) return Promise.resolve({ names: [], byId: new Map() });
   const k = `${path}|${teamId}`;
   if (!rosters.has(k)) {
     rosters.set(
@@ -262,24 +266,40 @@ function teamRoster(path: string, teamId: string): Promise<Roster> {
         .then((d: any) => {
           // Football groups players by unit; other sports list them flat.
           const people: any[] = (d.athletes ?? []).flatMap((a: any) => (a.items ? a.items : [a]));
-          const name = (a: any) => norm(a.fullName ?? a.displayName ?? '');
-          return {
-            names: people.map(name).filter(Boolean),
-            out: people
-              .filter((a) =>
-                (a.injuries ?? []).some((i: any) => OUT_STATUS.test(String(i.status ?? ''))),
-              )
-              .map(name)
-              .filter(Boolean),
-          };
+          const byId = new Map<string, string>();
+          for (const a of people) {
+            const n = norm(a.fullName ?? a.displayName ?? '');
+            if (n && a.id) byId.set(String(a.id), n);
+          }
+          return { names: [...byId.values()], byId };
         })
         .catch(() => {
           rosters.delete(k);
-          return { names: [], out: [] };
+          return { names: [], byId: new Map<string, string>() };
         }),
     );
   }
   return rosters.get(k)!;
+}
+
+const CORE = 'https://sports.core.api.espn.com/v2/sports';
+const gameDayCache = new Map<string, { at: number; data: Promise<any> }>();
+
+/**
+ * One team's official game-day roster for a game: every player who dressed,
+ * with didNotPlay marking the inactives. Kept for good once the game is final.
+ */
+function gameDayRoster(path: string, eventId: string, teamId: string, final: boolean): Promise<any> {
+  const [sport, league] = path.split('/');
+  const url = `${CORE}/${sport}/leagues/${league}/events/${eventId}/competitions/${eventId}/competitors/${teamId}/roster`;
+  const hit = gameDayCache.get(url);
+  if (hit && (final || Date.now() - hit.at < 5 * 60_000)) return hit.data;
+  const data = getJSON(url).catch(() => {
+    gameDayCache.delete(url);
+    return null;
+  });
+  gameDayCache.set(url, { at: Date.now(), data });
+  return data;
 }
 
 /** Injury statuses that mean the player sits out. */
@@ -299,18 +319,28 @@ function nameIn(names: Set<string>, name: string): boolean {
 }
 
 /**
- * Did this player take part in a final game?
+ * Did this player take part in the game?
  * - 'box': has a line in the box score
- * - 'zero': on the roster and not ruled out, but no stats: played and got nothing (counts as 0)
- * - 'out': ruled out on the injury report (books void the leg)
+ * - 'played': on the official game-day active list with no stats: he played
+ *   and got nothing (counts as 0)
+ * - 'dnp': inactive on game day, or not on the game-day roster at all
+ *   (injured reserve, suspended): didn't play, so the books void the leg
+ * - 'zero': no game-day list from ESPN; on the roster with no stats (can't tell)
  * - 'unknown': name not found anywhere (maybe misspelled): left for you to decide
+ * Someone hurt during the game was active, so he's never 'dnp'.
  */
-export function playerStatus(game: LiveGame, name: string): 'box' | 'zero' | 'out' | 'unknown' {
+export function playerStatus(
+  game: LiveGame,
+  name: string,
+): 'box' | 'played' | 'dnp' | 'zero' | 'unknown' {
   if (findPlayerKey(game, name)) return 'box';
-  if (nameIn(game.outPlayers, name)) return 'out';
-  // Questionable and no stats: may have been a late scratch, so don't assume 0.
-  if (nameIn(game.doubtPlayers, name)) return 'unknown';
-  if (nameIn(game.rosterPlayers, name)) return 'zero';
+  if (game.gameDay) {
+    if (nameIn(game.gameDay.dnp, name)) return 'dnp';
+    if (nameIn(game.gameDay.played, name)) return 'played';
+    if (nameIn(game.rosterPlayers, name)) return 'dnp';
+    return 'unknown';
+  }
+  if (nameIn(game.rosterPlayers, name) || nameIn(game.outPlayers, name)) return 'zero';
   return 'unknown';
 }
 
@@ -393,11 +423,29 @@ export async function fetchLiveGame(league: string, eventId: string): Promise<Li
       else doubtPlayers.add(who);
     }
   const rosterPlayers = new Set<string>();
-  if (state(comp?.status?.type ?? {}) === 'post') {
+  let gameDay: LiveGame['gameDay'] = null;
+  const phase = state(comp?.status?.type ?? {});
+  if (phase !== 'pre') {
+    const played = new Set<string>();
+    const dnp = new Set<string>();
+    let complete = comps.length > 0;
     for (const c of comps) {
-      const r = await teamRoster(path, String(c.team?.id ?? ''));
-      for (const name of r.names) rosterPlayers.add(name);
-      for (const name of r.out) outPlayers.add(name);
+      const teamId = String(c.team?.id ?? '');
+      const r = await teamRoster(path, teamId);
+      if (phase === 'post') for (const name of r.names) rosterPlayers.add(name);
+      const day = await gameDayRoster(path, String(eventId), teamId, phase === 'post');
+      if (!day?.entries?.length) {
+        complete = false;
+        continue;
+      }
+      for (const e of day.entries) {
+        const name = r.byId.get(String(e.playerId));
+        if (name) (e.didNotPlay ? dnp : played).add(name);
+      }
+    }
+    if (complete && (played.size || dnp.size)) gameDay = { played, dnp };
+    if (gameDay && phase !== 'post') for (const c of comps) {
+      for (const name of (await teamRoster(path, String(c.team?.id ?? ''))).names) rosterPlayers.add(name);
     }
   }
   const home = toTeam(comps.find((c: any) => c.homeAway === 'home') ?? {});
@@ -458,6 +506,7 @@ export async function fetchLiveGame(league: string, eventId: string): Promise<Li
     outPlayers,
     doubtPlayers,
     rosterPlayers,
+    gameDay,
     quarterStats: quarterStatsFrom(data),
     league: league.toUpperCase(),
     period: Number(comp?.status?.period ?? 0),
