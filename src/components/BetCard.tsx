@@ -35,7 +35,7 @@ export function BetCard({ bet, onPress }: { bet: Bet; onPress: () => void }) {
   // Leg-by-leg record once games finish (kept for dead tickets too).
   const legKinds = (bet.legs ?? []).map((l, i) => dotForResult(l.result, legGames[i]?.state));
   const legRecord =
-    bet.status !== 'pending' && bet.legs?.some((l) => l.result) ? dotCounts(legKinds) : null;
+    bet.status !== 'pending' && bet.legs?.some((l) => l.result) ? dotCounts(legKinds, bet.legs.filter((l) => l.result === 'void').length) : null;
 
   return (
     <Pressable
@@ -96,6 +96,7 @@ export function BetCard({ bet, onPress }: { bet: Bet; onPress: () => void }) {
                   <Text style={styles.legs} numberOfLines={2}>
                     {l.pick || 'Leg'}
                     {l.odds === null ? '' : ` (${formatOdds(l.odds)})`}
+                    {l.result === 'void' ? ' · void, didn’t play' : ''}
                   </Text>
                 </View>
               ))}

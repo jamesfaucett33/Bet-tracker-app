@@ -68,7 +68,7 @@ export function CompactBet({
       lk ? `${LOSS_TITLE[lk].emoji} ${{ badBeat: 'Bad beat', badBet: 'Bad bet', busted: 'Busted' }[lk]}` : '',
       bet.book,
       legs.length ? `${legs.length} legs` : bet.betType,
-      legs.some((l) => l.result) ? dotCounts(kinds) : '',
+      legs.some((l) => l.result) ? dotCounts(kinds, legs.filter((l) => l.result === 'void').length) : '',
       `${formatOdds(bet.odds)} · ${formatAmount(bet.stake, settings)}`,
     ]
       .filter(Boolean)

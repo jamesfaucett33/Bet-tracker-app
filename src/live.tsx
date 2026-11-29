@@ -94,6 +94,23 @@ export interface LegProgress {
   text: string; // "136 / 250", "Up 3", "Final: won by 7"
   /** "In each quarter" props: one part per quarter. */
   parts?: { label: string; value: number; state: LegState }[];
+  /** The player didn't play: the books void this leg. */
+  dnp?: boolean;
+}
+
+/**
+ * A player prop where the player isn't in the box score. Ruled out (injury
+ * report, injured reserve, suspended): the leg is void, as the books grade
+ * it. Anyone else is left for you to check rather than guessed.
+ */
+function absentPlayer(game: LiveGame, name: string, line: number): LegProgress | null {
+  const status = playerStatus(game, name);
+  if (status === 'out')
+    return { current: null, target: line, state: 'push', text: "Didn't play: void", dnp: true };
+  if (game.state !== 'post') return null;
+  if (status === 'unknown')
+    return { current: null, target: line, state: 'unknown', text: 'Player not found' };
+  return { current: null, target: line, state: 'unknown', text: 'No stats: did he play?' };
 }
 
 // ---------- matching helpers ----------
@@ -227,11 +244,16 @@ export async function findEventId(
   return null;
 }
 
-const rosters = new Map<string, Promise<string[]>>(); // "path|teamId" -> normalized names
+type Roster = { names: string[]; out: string[] };
+const rosters = new Map<string, Promise<Roster>>(); // "path|teamId" -> normalized names
 
-/** A team's roster (normalized names), fetched once per session. */
-function teamRoster(path: string, teamId: string): Promise<string[]> {
-  if (!teamId) return Promise.resolve([]);
+/**
+ * A team's roster (normalized names), fetched once per session, plus who is
+ * listed Out / on Injured Reserve / suspended there (IR players aren't on a
+ * game's injury report, but they don't play).
+ */
+function teamRoster(path: string, teamId: string): Promise<Roster> {
+  if (!teamId) return Promise.resolve({ names: [], out: [] });
   const k = `${path}|${teamId}`;
   if (!rosters.has(k)) {
     rosters.set(
@@ -240,16 +262,28 @@ function teamRoster(path: string, teamId: string): Promise<string[]> {
         .then((d: any) => {
           // Football groups players by unit; other sports list them flat.
           const people: any[] = (d.athletes ?? []).flatMap((a: any) => (a.items ? a.items : [a]));
-          return people.map((a) => norm(a.fullName ?? a.displayName ?? '')).filter(Boolean);
+          const name = (a: any) => norm(a.fullName ?? a.displayName ?? '');
+          return {
+            names: people.map(name).filter(Boolean),
+            out: people
+              .filter((a) =>
+                (a.injuries ?? []).some((i: any) => OUT_STATUS.test(String(i.status ?? ''))),
+              )
+              .map(name)
+              .filter(Boolean),
+          };
         })
         .catch(() => {
           rosters.delete(k);
-          return [] as string[];
+          return { names: [], out: [] };
         }),
     );
   }
   return rosters.get(k)!;
 }
+
+/** Injury statuses that mean the player sits out. */
+const OUT_STATUS = /\bout\b|inactive|injured reserve|\bir\b|suspend|did not play/i;
 
 /** Whether a name is in a set of normalized names: full name, or a unique last name. */
 function nameIn(names: Set<string>, name: string): boolean {
@@ -355,13 +389,15 @@ export async function fetchLiveGame(league: string, eventId: string): Promise<Li
     for (const i of t.injuries ?? []) {
       const who = norm(i.athlete?.displayName ?? '');
       if (!who) continue;
-      if (/out|inactive|injured reserve|suspend/i.test(String(i.status ?? ''))) outPlayers.add(who);
+      if (OUT_STATUS.test(String(i.status ?? ''))) outPlayers.add(who);
       else doubtPlayers.add(who);
     }
   const rosterPlayers = new Set<string>();
   if (state(comp?.status?.type ?? {}) === 'post') {
     for (const c of comps) {
-      for (const name of await teamRoster(path, String(c.team?.id ?? ''))) rosterPlayers.add(name);
+      const r = await teamRoster(path, String(c.team?.id ?? ''));
+      for (const name of r.names) rosterPlayers.add(name);
+      for (const name of r.out) outPlayers.add(name);
     }
   }
   const home = toTeam(comps.find((c: any) => c.homeAway === 'home') ?? {});
@@ -580,8 +616,10 @@ export function gradeMarket(market: Market | undefined, game: LiveGame | undefin
   if (market.kind === 'player' && market.periods) {
     // "In each quarter": every quarter has to reach the line on its own.
     const row = game.quarterStats.get(shortKey(market.player));
-    if (!row && final && playerStatus(game, market.player) === 'unknown')
-      return { current: null, target: market.line, state: 'unknown', text: 'Player not found' };
+    if (!row && started && !findPlayerKey(game, market.player)) {
+      const absent = absentPlayer(game, market.player, market.line);
+      if (absent) return absent;
+    }
     const valueIn = (q: number) => {
       if (!row) return 0;
       const i = q - 1;
@@ -625,8 +663,10 @@ export function gradeMarket(market: Market | undefined, game: LiveGame | undefin
     const key = findPlayerKey(game, market.player);
     // A name the app can't find anywhere in the game (box score, roster,
     // injury report) is never graded as a miss: it's left for you to check.
-    if (!key && final && playerStatus(game, market.player) === 'unknown')
-      return { current: null, target: market.line, state: 'unknown', text: 'Player not found' };
+    if (!key && started) {
+      const absent = absentPlayer(game, market.player, market.line);
+      if (absent) return absent;
+    }
     // Not in the box score counts as 0. If he was inactive, mark the leg void
     // on the ticket (Bet details) and it's dropped instead.
     const stats = key ? game.players.get(key) : undefined;
@@ -752,12 +792,10 @@ export function autoSettle(bet: Bet, legGames: (LiveGame | undefined)[]): Settle
       allFinal = false;
       return;
     }
-    // Missing players count as 0; only a leg you void is dropped.
-    const noPlayer = false;
-    if (noPlayer) {
-      // Player has no line in the box score: probably didn't play (books void those legs).
-      noStats = (l.market as { player: string }).player;
-    } else if (p.state === 'unknown') ungradeable = true;
+    // No stats and not ruled out: did he play? Ask rather than guess.
+    if (p.state === 'unknown' && l.market.kind === 'player' && p.text.startsWith('No stats'))
+      noStats = l.market.player;
+    else if (p.state === 'unknown') ungradeable = true;
     else if (p.state === 'miss') missed = true;
     else if (p.state === 'push') pushed.push(i);
   });
@@ -765,7 +803,7 @@ export function autoSettle(bet: Bet, legGames: (LiveGame | undefined)[]): Settle
   if (!allFinal) return null;
   if (noStats) {
     return {
-      review: `Final — ${noStats} has no recorded stats (may not have played, and books usually void that leg). Check your ticket, then mark it.`,
+      review: `Final — ${noStats} has no stats in the box score. If he didn't play, the book voids that leg: open Bet details → Edit bet and void it. If he played, that leg missed.`,
     };
   }
   if (ungradeable)
@@ -779,7 +817,7 @@ export function autoSettle(bet: Bet, legGames: (LiveGame | undefined)[]): Settle
       return { status: 'won', toWin: Math.round(bet.stake * (dec - 1) * 100) / 100 };
     }
     return {
-      review: `Final — every leg hit except ${pushed.length} that pushed. Books drop a pushed leg and pay the rest at lower odds: mark it Won and enter the paid amount.`,
+      review: `Final — every leg hit except ${pushed.length} that ${pushed.length === 1 ? 'was' : 'were'} voided or pushed (a player who didn't play is voided). The book drops ${pushed.length === 1 ? 'that leg' : 'those legs'} and pays the rest at lower odds: mark it Won and enter what it paid.`,
     };
   }
   return { status: 'won' };
@@ -798,7 +836,7 @@ export function gradeLegs(
     const game = legGames[i];
     if (!game || game.state !== 'post' || !l.market) return undefined;
     const p = gradeMarket(l.market, game);
-    if (l.market.kind === 'void') return 'void';
+    if (l.market.kind === 'void' || p.dnp) return 'void';
     if (p.state === 'hit') return 'hit';
     if (p.state === 'push') return 'push';
     if (p.state !== 'miss') return undefined;

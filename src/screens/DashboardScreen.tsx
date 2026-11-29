@@ -346,7 +346,7 @@ export function DashboardScreen({
               title={b.pick}
               sub={`${formatDate(settledDay(b))} · ${formatOdds(b.odds)}${
                 b.legs?.some((l) => l.result)
-                  ? ` · ${dotCounts(b.legs.map((l) => dotForResult(l.result)))}`
+                  ? ` · ${dotCounts(b.legs.map((l) => dotForResult(l.result)), b.legs.filter((l) => l.result === 'void').length)}`
                   : ''
               }`}
               right={money(-b.stake, true)}

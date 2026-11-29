@@ -37,7 +37,7 @@ A free app that tracks sports bets people placed at any sportsbook (it never tak
 - **To-win is fixed from the ticket** once saved; never recalculated from odds. A pushed / voided leg recalculates the payout.
 - Nothing counts until the game (or quarter) is **final**.
 - A ticket is **lost** as soon as any leg misses; it moves to Past, and the other legs keep being graded for the record.
-- A player who doesn't play is graded **0** (a miss) unless the user voids the leg.
+- A player who doesn't play: the leg is **void**, as the books grade it. Ruled out (game injury report Out, or Injured Reserve / suspended on the roster) with no stats → voided automatically (single = push, parlay paid at the other legs' odds). On the roster with no stats and not ruled out, or not found at all → "needs your call"; never graded a miss on a guess.
 - A ticket can **never be saved twice** (duplicate check).
 - No win-probability percentages (removed: "not accurate enough").
 - **Each-quarter props** are split into Q1–Q4; a quarter goes green only after it ends.

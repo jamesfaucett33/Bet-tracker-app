@@ -36,7 +36,7 @@ export function dotForResult(result: LegResult | undefined, gameState?: 'pre' | 
   if (result === 'hit') return 'hit';
   if (result === 'miss') return 'miss';
   if (result === 'push') return 'push';
-  if (result === 'void') return 'none';
+  if (result === 'void') return 'push'; // didn't play: voided, like a push
   if (gameState === 'in') return 'live';
   if (gameState === 'pre') return 'toPlay';
   return 'none';
@@ -80,14 +80,17 @@ function dotStyle(k: DotKind, size: number) {
 }
 
 /** "1 hit · 1 pending · 13 not started" (and missed / pushed / no result when there are any). */
-export function dotCounts(kinds: DotKind[]): string {
-  const n = (k: DotKind) => kinds.filter((x) => x === k).length;
+export function dotCounts(kinds: DotKind[], voids = 0): string {
+  const all = (k: DotKind) => kinds.filter((x) => x === k).length;
+  // Voided legs (player didn't play) show as their own count, not "pushed".
+  const n = (k: DotKind) => (k === 'push' ? all(k) - voids : all(k));
   return [
     n('hit') ? `${n('hit')} hit` : '',
     n('live') ? `${n('live')} pending` : '',
     n('toPlay') ? `${n('toPlay')} not started` : '',
     n('miss') ? `${n('miss')} missed` : '',
     n('push') ? `${n('push')} pushed` : '',
+    voids ? `${voids} void (didn't play)` : '',
     n('none') ? `${n('none')} no result` : '',
   ]
     .filter(Boolean)
