@@ -115,7 +115,15 @@ export function parseMarket(text: string): Market | undefined {
   // "CeeDee Lamb to record 20+ receiving yards in each quarter": every quarter counts.
   const eachQuarter = EACH_QUARTER.test(t);
   if (eachQuarter) {
-    const base = parseMarket(t.replace(EACH_QUARTER, ' ').replace(/\s+/g, ' ').trim());
+    // Drop quarter lists the ticket repeats, e.g. "(1st, 2nd, 3rd, 4th)" or "Q1-Q4".
+    const base = parseMarket(
+      t
+        .replace(EACH_QUARTER, ' ')
+        .replace(/\([^)]*\b(?:1st|2nd|3rd|4th|q[1-4]|quarters?|qtrs?)\b[^)]*\)/gi, ' ')
+        .replace(/\bq1\s*[-–]\s*q4\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    );
     return base?.kind === 'player' && QUARTER_STATS.includes(base.stat)
       ? { ...base, periods: [1, 2, 3, 4] }
       : undefined; // a stat that can't be split by quarter: settle by hand
@@ -134,6 +142,7 @@ export function parseMarket(text: string): Market | undefined {
       .replace(STAT_PATTERNS.find(([, s]) => s === stat)![0], ' ')
       .replace(/\s[-–·]\s|\s+/g, ' ')
       .replace(/\b(alt(ernate)?|player|to record|or more|made)\b/gi, ' ')
+      .replace(/[()\[\]:,]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
     if (player)

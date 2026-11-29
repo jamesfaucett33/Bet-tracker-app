@@ -794,10 +794,13 @@ export function gradeLegs(
 /** Settled tickets whose legs are still being checked for the record. */
 const LEG_CHECK_DAYS = 14;
 function needsLegCheck(b: Bet): boolean {
-  if (b.status === 'pending' || !b.legs?.length) return false;
-  if (b.legs.every((l) => l.result)) return false;
+  if (b.status === 'pending') return false;
   const age = (Date.now() - new Date(b.date + 'T12:00:00').getTime()) / 86400000;
-  return age <= LEG_CHECK_DAYS;
+  if (age > LEG_CHECK_DAYS) return false;
+  // Graded by the app: keep re-checking, so a wrong call gets corrected.
+  if (b.settledBy === 'auto') return true;
+  if (!b.legs?.length) return false;
+  return !b.legs.every((l) => l.result);
 }
 
 // ---------- which game each leg is on ----------
@@ -922,12 +925,30 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
             perLeg.set(bet.id, legGames); // its cards still show which legs are left to play
             // Dead or cashed tickets stay off the Live tab; only their legs
             // keep being checked until every game is final.
+            let fixed: Bet = latest;
             if (latest.legs?.length) {
               const legs = latest.legs.map((l, i) =>
                 results[i] && l.result !== results[i] ? { ...l, result: results[i] } : l,
               );
-              if (legs.some((l, i) => l !== latest.legs![i])) saveBet({ ...latest, legs });
+              if (legs.some((l, i) => l !== latest.legs![i])) fixed = { ...latest, legs };
             }
+            // The app graded this one itself: grade it again from the final
+            // stats and fix the result if it comes out different.
+            if (latest.settledBy === 'auto') {
+              const again = autoSettle({ ...fixed, status: 'pending' }, legGames);
+              if (again && 'status' in again && again.status !== latest.status)
+                fixed = {
+                  ...fixed,
+                  status: again.status,
+                  ...(again.toWin
+                    ? {
+                        toWin: again.toWin,
+                        odds: decimalToAmerican(1 + again.toWin / latest.stake) || latest.odds,
+                      }
+                    : {}),
+                };
+            }
+            if (fixed !== latest) saveBet(fixed);
             continue;
           }
           perLeg.set(bet.id, legGames);
