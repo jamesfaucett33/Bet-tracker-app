@@ -232,6 +232,35 @@ async function scoreboard(path: string, date: string): Promise<any> {
  * weeks (parlays often span several days). Both teams must match when both are
  * known; with only one team, its next game is used.
  */
+/**
+ * A player who isn't in the game a leg was matched to (a wrong match): find
+ * the game he did play in, among that day's games (and the days next to it).
+ * Returns the event id, or null.
+ */
+const playerGameCache = new Map<string, Promise<string | null>>();
+export function findPlayersGame(league: string, aroundMs: number, name: string): Promise<string | null> {
+  const path = LEAGUE_PATHS[league.toUpperCase()];
+  if (!path || !name) return Promise.resolve(null);
+  const d = new Date(aroundMs);
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const key = `${league}|${day}|${norm(name)}`;
+  const hit = playerGameCache.get(key);
+  if (hit) return hit;
+  const job = (async () => {
+    for (const off of [0, -1, 1]) {
+      const sb = await scoreboard(path, ymd(day, off));
+      for (const ev of sb.events ?? []) {
+        if (state(ev.competitions?.[0]?.status?.type ?? ev.status?.type) === 'pre') continue;
+        const g = await fetchLiveGame(league, String(ev.id)).catch(() => null);
+        if (g && findPlayerKey(g, name)) return String(ev.id);
+      }
+    }
+    return null;
+  })().catch(() => null);
+  playerGameCache.set(key, job);
+  return job;
+}
+
 export async function findEventId(
   game: GameRef,
   betDate: string,
@@ -668,7 +697,12 @@ export function findPlayerKey(game: LiveGame, name: string): string | undefined 
   const names = [...game.playerNames.keys()];
   for (let n = Math.min(3, words.length); n >= 1; n--) {
     const tail = words.slice(-n).join(' ');
-    const hits = names.filter((key) => key === tail || key.endsWith(` ${tail}`));
+    // Matching on the last name only: the first initial has to match too, so
+    // "Josh Allen" never picks up Cyrus Allen.
+    const initial = words.length > n ? words[0][0] : '';
+    const hits = names.filter(
+      (key) => (key === tail || key.endsWith(` ${tail}`)) && (!initial || key === tail || key[0] === initial),
+    );
     if (hits.length === 1) return hits[0];
     if (hits.length > 1) break;
   }
@@ -1074,6 +1108,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           const legGames: (LiveGame | undefined)[] = [];
           const found: (string | null)[] = [];
           const pinRefs = [...refs]; // the game each found leg was matched on
+          const relocated = new Set<number>(); // legs moved off a wrong game
           for (const [ri, ref] of refs.entries()) {
             if (!ref) {
               legGames.push(undefined);
@@ -1115,6 +1150,28 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
               live = await fetchLiveGame(league, eventId);
               byEvent.set(eventId, live);
             }
+            // Player not in this game at all (matched to the wrong game): find his game.
+            const mk = betMarkets(bet)[ri]?.market;
+            if (
+              mk?.kind === 'player' &&
+              live.state === 'post' &&
+              !findPlayerKey(live, mk.player) &&
+              playerStatus(live, mk.player) === 'unknown'
+            ) {
+              const other = await findPlayersGame(league, live.startsAt ?? Date.now(), mk.player);
+              if (other && other !== eventId) {
+                let g = byEvent.get(other);
+                if (!g) {
+                  g = await fetchLiveGame(league, other);
+                  byEvent.set(other, g);
+                }
+                live = g;
+                eventId = other;
+                found[found.length - 1] = other;
+                pinRefs[ri] = { league, away: g.away.name, home: g.home.name };
+                relocated.add(ri);
+              }
+            }
             if (live.state === 'in') anyLive = true;
             legGames.push(live);
           }
@@ -1134,6 +1191,13 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
               );
               if (legs.some((l, i) => l !== latest.legs![i])) fixed = { ...latest, legs };
             }
+            if (relocated.size && fixed.legs?.length)
+              fixed = {
+                ...fixed,
+                legs: fixed.legs.map((l, i) =>
+                  relocated.has(i) ? { ...l, game: { ...pinRefs[i]!, eventId: found[i]! } } : l,
+                ),
+              };
             // The app graded this one itself: grade it again from the final
             // stats and fix the result if it comes out different.
             if (latest.settledBy === 'auto') {
@@ -1183,7 +1247,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           if (latest.legs?.length) {
             const legs = latest.legs.map((l, i) => {
               let leg = l;
-              if (found[i] && pinRefs[i] && !l.game?.eventId)
+              if (found[i] && pinRefs[i] && (!l.game?.eventId || relocated.has(i)))
                 leg = { ...leg, game: { ...pinRefs[i]!, eventId: found[i]! } };
               if (results[i] && l.result !== results[i]) leg = { ...leg, result: results[i] };
               return leg;
@@ -1456,7 +1520,18 @@ export async function gradeIfFinished(bet: Bet): Promise<{ bet: Bet; note?: stri
         continue;
       }
       if (!byId.has(id)) byId.set(id, await fetchLiveGame(ref.league, id));
-      games.push(byId.get(id));
+      let g = byId.get(id)!;
+      // Player not in this game (wrong match): use the game he played in.
+      const mk = betMarkets(bet)[games.length]?.market;
+      if (mk?.kind === 'player' && g.state === 'post' && !findPlayerKey(g, mk.player) && playerStatus(g, mk.player) === 'unknown') {
+        const other = await findPlayersGame(ref.league, g.startsAt ?? Date.now(), mk.player);
+        if (other) {
+          if (!byId.has(other)) byId.set(other, await fetchLiveGame(ref.league, other));
+          g = byId.get(other)!;
+          ids[ids.length - 1] = other;
+        }
+      }
+      games.push(g);
     }
     if (!games.some((g) => g && g.state !== 'pre')) return { bet };
     // Remember which game each leg is on, and how each finished leg went.
@@ -1465,7 +1540,9 @@ export async function gradeIfFinished(bet: Bet): Promise<{ bet: Bet; note?: stri
     if (bet.legs?.length)
       next.legs = bet.legs.map((l, i) => ({
         ...l,
-        ...(ids[i] && refs[i] && !l.game?.eventId ? { game: { ...refs[i]!, eventId: ids[i]! } } : {}),
+        ...(ids[i] && refs[i] && !l.game?.eventId
+          ? { game: { league: refs[i]!.league, away: games[i]?.away.name ?? refs[i]!.away, home: games[i]?.home.name ?? refs[i]!.home, eventId: ids[i]! } }
+          : {}),
         ...(results[i] ? { result: results[i] } : {}),
       }));
     else if (ids[0] && refs[0] && !bet.game?.eventId) next.game = { ...refs[0], eventId: ids[0] };
