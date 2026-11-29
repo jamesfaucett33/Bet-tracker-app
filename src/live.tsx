@@ -1432,6 +1432,10 @@ export function useBetLive(bet: Bet) {
  * - 'past' once it's won, lost or pushed.
  */
 export type BetPhase = 'upcoming' | 'live' | 'settle' | 'past';
+/** Words that mark a bet decided over a season, not one game. */
+const SEASON_LONG =
+  /\b(to win (the )?(afc|nfc|al|nl|east|west|north|south|division|conference|super bowl|world series|stanley cup|nba finals|championship|title|pennant)|win totals?|regular season|season (wins|total)|mvp|roy|opoy|dpoy|award|to make (the )?playoffs|futures?|outright|first sunday six)\b/i;
+
 export function betPhase(bet: Bet, legGames?: (LiveGame | undefined)[]): BetPhase {
   if (bet.status !== 'pending') return 'past';
   // Futures stay open until the day they're decided, then ask to be settled.
@@ -1447,8 +1451,11 @@ export function betPhase(bet: Bet, legGames?: (LiveGame | undefined)[]): BetPhas
   // it can't settle itself, so it needs your call.
   if (found.length && found.every((g) => g.state === 'post')) return 'settle';
   if (found.some((g) => g.state === 'post')) return 'live';
-  // No game found at all, well after the bet date: it isn't coming.
-  if (!found.length && daysOld > 16) return 'settle';
+  // No game found at all: a season-long bet (division, MVP, win total…)
+  // waits up to 16 days; an ordinary game bet is over after 3 days, so it
+  // asks for your call instead of sitting in Upcoming.
+  if (!found.length && daysOld > (SEASON_LONG.test(`${bet.pick} ${bet.legs?.map((l) => l.pick).join(' ') ?? ''}`) ? 16 : 3))
+    return 'settle';
   return 'upcoming';
 }
 
