@@ -22,6 +22,8 @@ Reference for grading tickets the way the books do. Researched Nov 2026.
 - Anytime TD counts rushing, receiving, defensive and kick / punt return TDs, never a QB's passing TDs (#14).
 - A player the app can't find, or no game-day list, is never graded on a guess: it asks.
 
+- Caesars "First Sunday Six": wins if the player scored that Sunday's fastest touchdown (most time left on the clock, across all of that Sunday's NFL games); settled once every game that day is final. A tie for fastest asks you.
+
 **Not graded automatically yet (asks you)**
 - First / last TD scorer, half and quarter lines (other than "each quarter" props), teasers, race-to, double-doubles, futures.
 - 4th-quarter / 2nd-half overtime rules per book (#10); Caesars same-game parlay voids (state rules); MLB batter "must start" rules (#5).

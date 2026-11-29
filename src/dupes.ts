@@ -5,8 +5,9 @@ import { Bet } from './types';
  * - both show a ticket number and the numbers match, or
  * - at least one has no readable ticket number and everything else matches:
  *   book, date, wager, odds and the picks/legs (in any order).
- * Two different printed ticket numbers are never treated as the same ticket,
- * so placing the same bet twice on two real tickets still works.
+ * Ticket numbers that differ by one or two digits (a misread photo) count as
+ * the same ticket only when everything else matches too; clearly different
+ * ticket numbers never do, so placing the same bet twice still works.
  */
 
 /** Ticket number from a bet's notes, digits only ("Ticket 087001-2591-..." -> "0870012591..."). */
@@ -27,7 +28,13 @@ function fingerprint(b: Pick<Bet, 'book' | 'date' | 'stake' | 'odds' | 'pick' | 
 export function sameTicket(a: Bet, b: Bet): boolean {
   const ta = ticketDigits(a);
   const tb = ticketDigits(b);
-  if (ta && tb) return ta === tb;
+  if (ta && tb) {
+    if (ta === tb) return true;
+    // A blurry photo can misread a digit or two: still the same ticket when
+    // the numbers almost match and everything else on it matches.
+    const off = ta.length === tb.length ? [...ta].filter((c, i) => c !== tb[i]).length : 99;
+    return off <= 2 && fingerprint(a) === fingerprint(b);
+  }
   return fingerprint(a) === fingerprint(b);
 }
 

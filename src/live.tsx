@@ -1216,6 +1216,27 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trackedKey, tick]);
 
+  // "First Sunday Six" tickets: settle once that Sunday's games are all final.
+  const fastestKey = bets
+    .filter((b) => b.status === 'pending' && isFastestTdBet(b))
+    .map((b) => b.id)
+    .join(',');
+  useEffect(() => {
+    if (!fastestKey) return;
+    let cancelled = false;
+    (async () => {
+      for (const b of betsRef.current.filter((x) => x.status === 'pending' && isFastestTdBet(x))) {
+        const d = await settleFastestTd(b).catch(() => null);
+        if (cancelled) return;
+        if (d && 'status' in d) saveBet({ ...b, status: d.status, settledBy: 'auto' });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fastestKey, tick]);
+
   const value = useMemo(
     () => ({
       games,
@@ -1382,6 +1403,11 @@ export function useRecentGames(days = 7): LiveGame[] {
  */
 export async function gradeIfFinished(bet: Bet): Promise<{ bet: Bet; note?: string }> {
   if (bet.status !== 'pending' || bet.betType === 'Future') return { bet };
+  if (isFastestTdBet(bet)) {
+    const d = await settleFastestTd(bet).catch(() => null);
+    if (d && 'status' in d) return { bet: { ...bet, status: d.status, settledBy: 'auto' } };
+    return { bet, note: d && 'review' in d ? d.review : undefined };
+  }
   const refs = betLegRefs(bet);
   if (!refs.some(Boolean) || !betMarkets(bet).some((m) => m.market)) return { bet };
   try {
@@ -1428,4 +1454,89 @@ export async function gradeIfFinished(bet: Bet): Promise<{ bet: Bet; note?: stri
   } catch {
     return { bet }; // offline or ESPN hiccup: the live tracker grades it later
   }
+}
+
+
+// ---------- "First Sunday Six" (fastest touchdown of the Sunday) ----------
+
+const FASTEST_TD = /first\s*sunday\s*six/i;
+
+/** A Caesars "First Sunday Six" ticket: the player who scores the Sunday's fastest TD. */
+export function isFastestTdBet(bet: Bet): boolean {
+  return FASTEST_TD.test(bet.pick) || (bet.legs?.length === 1 && FASTEST_TD.test(bet.legs[0].pick));
+}
+
+/** "Emmett Johnson - First Sunday Six (2026 NFL Week 11 First Sunday Six)" -> "Emmett Johnson". */
+function fastestTdPlayer(bet: Bet): string {
+  const text = bet.legs?.length === 1 ? bet.legs[0].pick : bet.pick;
+  return text
+    .replace(/\(.*?\)/g, ' ')
+    .replace(/\b\d{4}\s*NFL\s*Week\s*\d+\b/gi, ' ')
+    .replace(new RegExp(FASTEST_TD.source, 'gi'), ' ')
+    .replace(/[-–:|,]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** The Sunday on or after a date, as YYYY-MM-DD. */
+function sundayOf(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + ((7 - dt.getDay()) % 7));
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+const fastestCache = new Map<string, Promise<{ scorers: string[]; text: string } | null>>();
+
+/**
+ * The Sunday's fastest touchdown (most time left on the clock, earliest
+ * quarter first), once every game that day is final. Null until then.
+ */
+function fastestTd(sunday: string): Promise<{ scorers: string[]; text: string } | null> {
+  const hit = fastestCache.get(sunday);
+  if (hit) return hit;
+  const job = (async () => {
+    const day = await scoreboard('football/nfl', sunday.replace(/-/g, ''));
+    const events: any[] = day.events ?? [];
+    if (!events.length || events.some((e) => state(e.competitions?.[0]?.status?.type ?? e.status?.type) !== 'post'))
+      return null;
+    let best = Infinity;
+    let scorers: string[] = [];
+    let text = '';
+    for (const e of events) {
+      const s = await getJSON(`${ESPN}/football/nfl/summary?event=${e.id}`);
+      const td = (s.scoringPlays ?? []).find((p: any) => /touchdown/i.test(String(p.type?.text ?? '')));
+      if (!td) continue;
+      const [mm, ss] = String(td.clock?.displayValue ?? '0:00').split(':').map(Number);
+      const elapsed = (Number(td.period?.number ?? 1) - 1) * 900 + (900 - (mm * 60 + (ss || 0)));
+      const who = /^(.+?)\s+\d+\s+Yd/i.exec(String(td.text ?? ''))?.[1]?.trim() ?? '';
+      if (elapsed < best) {
+        best = elapsed;
+        scorers = who ? [who] : [];
+        text = `${td.text} (Q${td.period?.number} ${td.clock?.displayValue}, ${e.shortName})`;
+      } else if (elapsed === best && who) scorers.push(who);
+    }
+    return scorers.length ? { scorers, text } : null;
+  })().catch(() => {
+    fastestCache.delete(sunday);
+    return null;
+  });
+  fastestCache.set(sunday, job);
+  // Not decided yet (games still on): look again next time.
+  job.then((r) => {
+    if (!r) fastestCache.delete(sunday);
+  });
+  return job;
+}
+
+/** Won / lost for a "First Sunday Six" ticket once its Sunday is over (null = not yet). */
+export async function settleFastestTd(bet: Bet): Promise<SettleDecision> {
+  if (bet.status !== 'pending' || !isFastestTdBet(bet)) return null;
+  const player = fastestTdPlayer(bet);
+  const result = await fastestTd(sundayOf(bet.date));
+  if (!result || !player) return null;
+  // Two players scoring at the very same second: books dead-heat it, so ask.
+  if (result.scorers.length > 1)
+    return { review: `Final — two touchdowns tied for fastest: ${result.text}. Check how the book paid it.` };
+  return { status: nameIn(new Set(result.scorers.map(norm)), player) ? 'won' : 'lost' };
 }
