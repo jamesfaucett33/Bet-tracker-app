@@ -34,6 +34,8 @@ export interface ScannedBet {
   toWin?: number | null;
   book: string;
   date: string;
+  /** No date on the slip: today's date was filled in. */
+  dateGuessed?: boolean;
   status: BetStatus;
   legs: ParlayLeg[];
   notes: string;
@@ -306,7 +308,9 @@ function normalize(b: RawBet): ScannedBet {
     : 'pending';
   const date =
     b.placed_date && /^\d{4}-\d{2}-\d{2}$/.test(b.placed_date) ? b.placed_date : todayISO();
+  const dateGuessed = !(b.placed_date && /^\d{4}-\d{2}-\d{2}$/.test(b.placed_date));
   return {
+    ...(dateGuessed ? { dateGuessed: true } : {}),
     sport: b.sport?.trim() || 'Other',
     betType,
     pick: b.pick?.trim() ?? '',

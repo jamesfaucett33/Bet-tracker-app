@@ -204,10 +204,19 @@ async function scoreboard(path: string, date: string): Promise<any> {
  * week (parlays often span several days). Both teams must match when both are
  * known; with only one team, its next game is used.
  */
-export async function findEventId(game: GameRef, betDate: string): Promise<string | null> {
+export async function findEventId(
+  game: GameRef,
+  betDate: string,
+  dateGuessed = false,
+): Promise<string | null> {
   const path = LEAGUE_PATHS[game.league.toUpperCase()];
   if (!path || (!game.away && !game.home)) return null;
-  for (const offset of [0, 1, 2, 3, 4, 5, 6, -1]) {
+  // No date on the slip (often a ticket uploaded after the game): take the
+  // game nearest that day, looking back a week as well as ahead.
+  const offsets = dateGuessed
+    ? [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6, -7]
+    : [0, 1, 2, 3, 4, 5, 6, -1];
+  for (const offset of offsets) {
     const data = await scoreboard(path, ymd(betDate, offset));
     for (const ev of data.events ?? []) {
       const teams = (ev.competitions?.[0]?.competitors ?? []).map(toTeam);
@@ -894,12 +903,12 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
               found.push(null);
               continue;
             }
-            const k = gameKey(ref, bet.date);
+            const k = gameKey(ref, bet.date) + (bet.dateGuessed ? '~' : '');
             let eventId = ref.eventId ?? eventIds.current.get(k);
             const missedAt = notFoundAt.current.get(k) ?? 0;
             if (eventId === undefined || (eventId === null && Date.now() - missedAt > 10 * 60_000)) {
               // Not found yet: look again every 10 minutes (ESPN lists games late sometimes).
-              eventId = await findEventId(ref, bet.date);
+              eventId = await findEventId(ref, bet.date, !!bet.dateGuessed);
               eventIds.current.set(k, eventId);
               if (eventId === null) notFoundAt.current.set(k, Date.now());
             }

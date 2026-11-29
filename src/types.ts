@@ -141,6 +141,8 @@ export interface Bet {
   toWin?: number;
   /** 'auto' when the app settled it from the game's final stats. */
   settledBy?: 'auto';
+  /** No date was printed on the slip, so today's date was filled in. */
+  dateGuessed?: boolean;
   /**
    * Futures (e.g. Super Bowl winner): the day it's decided, YYYY-MM-DD. The
    * bet stays open until then, then asks to be settled. No date = open until

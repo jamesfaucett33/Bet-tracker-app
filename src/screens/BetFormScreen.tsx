@@ -56,6 +56,7 @@ function scannedToBet(sb: ScannedBet): Bet | null {
     id: uid(),
     createdAt: Date.now(),
     date: sb.date,
+    ...(sb.dateGuessed ? { dateGuessed: true } : {}),
     sport: sb.sport,
     betType: sb.betType,
     pick: sb.pick || `${sb.legs.length}-leg ${sb.betType.toLowerCase()}`,
@@ -150,6 +151,8 @@ export function BetFormScreen({
   const [gameRef, setGameRef] = useState<GameRef | undefined>(bet?.game);
   const [scannedMarket, setScannedMarket] = useState<Market | undefined>(undefined);
   const [scannedPick, setScannedPick] = useState('');
+  // Date the scan filled in because the slip showed none (cleared if you pick one).
+  const [guessedDate, setGuessedDate] = useState<string | null>(null);
   const [trackerUrl, setTrackerUrl] = useState<string | undefined>(bet?.trackerUrl);
   // Free AI scanning credit (signed-in users without their own key).
   const scanStatus = useScanStatus();
@@ -316,6 +319,21 @@ export function BetFormScreen({
       next.settledAt = undefined;
       next.toWin = printedToWin ?? undefined;
     }
+    // A new date: find the game again for that day (and grade it again if the
+    // app had graded it on the old game). A date you set is no longer a guess.
+    if (bet && date !== bet.date) {
+      const unpin = (g?: GameRef) => (g ? { league: g.league, away: g.away, home: g.home } : g);
+      next.game = unpin(next.game);
+      next.legs = next.legs?.map((l) => ({ ...l, game: unpin(l.game), result: undefined }));
+      next.dateGuessed = undefined;
+      if (bet.settledBy === 'auto' && status === bet.status) {
+        next.status = 'pending';
+        next.settledBy = undefined;
+        next.settledAt = undefined;
+        next.toWin = printedToWin ?? undefined;
+      }
+    } else if (bet?.dateGuessed) next.dateGuessed = true;
+    if (!bet && guessedDate && date === guessedDate) next.dateGuessed = true;
     // The same ticket can never be logged twice.
     const dupe = findDuplicate(next, bets, bet?.id);
     if (dupe) {
@@ -347,6 +365,7 @@ export function BetFormScreen({
     setToWinInput(sb.toWin ? sb.toWin.toFixed(2) : '');
     setBook(sb.book); // blank if unreadable, never a leftover default
     setDate(sb.date);
+    setGuessedDate(sb.dateGuessed ? sb.date : null);
     setStatus(sb.status);
     setNotes(sb.notes);
     setSourceLegs(sb.legs);
@@ -601,7 +620,7 @@ export function BetFormScreen({
                         item.bet.book,
                         item.bet.odds !== null ? formatOdds(item.bet.odds) : 'odds ?',
                         item.bet.stake !== null ? `Bet $${item.bet.stake.toFixed(2)}` : 'bet amount ?',
-                        item.bet.date,
+                        item.bet.dateGuessed ? 'no date on ticket' : formatDate(item.bet.date),
                       ]
                         .filter(Boolean)
                         .join(' · ')}
