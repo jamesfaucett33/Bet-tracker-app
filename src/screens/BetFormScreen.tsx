@@ -24,7 +24,7 @@ import {
 } from '../odds';
 import { deriveTrackerUrl } from '../qr';
 import { duplicateMessage, findDuplicate, sameTicket } from '../dupes';
-import { gradeIfFinished } from '../live';
+import { fixPlayerNames, gradeIfFinished } from '../live';
 import { UploadQuips } from '../components/UploadQuips';
 import { cheer } from '../cheer';
 import { canScanInCloud } from '../cloudScan';
@@ -56,12 +56,20 @@ interface BatchItem {
   gradeNote?: string;
   /** You chose to save it even though it looks like a ticket already saved. */
   allowDupe?: boolean;
+  /** Player names corrected to ESPN's spelling ("Mumfield → Mumpfield"). */
+  nameFixes?: string[];
 }
 
 /** Grades a finished ticket before it's saved; gives up after a few seconds. */
-async function gradeFirst(b: Bet): Promise<{ bet: Bet; note?: string }> {
-  const slow = new Promise<{ bet: Bet }>((res) => setTimeout(() => res({ bet: b }), 12000));
-  return Promise.race([gradeIfFinished(b), slow]);
+async function gradeFirst(b: Bet, fixNames = true): Promise<{ bet: Bet; note?: string; fixes?: string[] }> {
+  const work = async () => {
+    // Misread player names get ESPN's spelling first, so grading finds them.
+    const named = fixNames ? await fixPlayerNames(b) : { bet: b, fixes: [] as string[] };
+    const graded = named.bet.status === 'pending' ? await gradeIfFinished(named.bet) : { bet: named.bet };
+    return { ...graded, fixes: named.fixes };
+  };
+  const slow = new Promise<{ bet: Bet }>((res) => setTimeout(() => res({ bet: b }), 15000));
+  return Promise.race([work(), slow]);
 }
 
 const RESULT_WORD: Record<string, string> = { won: 'WON', lost: 'LOST', push: 'PUSH' };
@@ -378,9 +386,10 @@ export function BetFormScreen({
     // Games already over: grade it now, so it goes in as won / lost / push.
     let final = next;
     let note: string | undefined;
-    if (next.status === 'pending') {
+    // New tickets: fix misread player names; finished games: grade now.
+    if (next.status === 'pending' || !isEdit) {
       setSaving(true);
-      ({ bet: final, note } = await gradeFirst(next));
+      ({ bet: final, note } = await gradeFirst(next, !isEdit));
       setSaving(false);
     }
     saveBet(final);
@@ -559,6 +568,7 @@ export function BetFormScreen({
       const g = await gradeFirst(it.ready);
       it.ready = g.bet;
       it.gradeNote = g.note;
+      it.nameFixes = g.fixes;
     }
     if (cancelled.current) return;
     setBatch({ total: images.length, done: images.length, items: [...items] });
@@ -804,6 +814,9 @@ export function BetFormScreen({
                         );
                       })()
                     ) : null}
+                    {item.nameFixes?.length ? (
+                      <Text style={styles.batchMeta}>✏️ Fixed spelling: {item.nameFixes.join(', ')}</Text>
+                    ) : null}
                     {item.bet && slipMathProblem(item.bet) ? (
                       <Text style={styles.mathNote}>
                         ⚠️ Double-check: {slipMathProblem(item.bet)}. Fix it after submitting (Bet details → Edit bet).
@@ -822,7 +835,7 @@ export function BetFormScreen({
                     ) : item.gradeNote ? (
                       <Text style={styles.batchMeta}>🏁 {item.gradeNote}</Text>
                     ) : null}
-                    {item.bet.legs.map((l, li) => (
+                    {(ok?.legs ?? item.bet.legs).map((l, li) => (
                       <Text key={l.id} style={styles.batchLeg}>
                         {ok?.legs?.[li]?.result === 'hit'
                           ? '✅'

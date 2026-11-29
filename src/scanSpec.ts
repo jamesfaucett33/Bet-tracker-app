@@ -31,7 +31,7 @@ How to fill each field (when something isn't on the slip, use "" for text, 0 for
 
 When the image shows more than one ticket or slip, return one bet per ticket. Each leg belongs only to the ticket it is printed on (between that ticket's header / ticket number and its cost and payout lines): never move, swap or merge legs between tickets, and each ticket's legs must match its own leg count ("2-leg", "3-leg"), odds, stake and payout. If you can't tell which ticket a leg belongs to, say so in problem instead of guessing.
 
-Copy numbers exactly as printed; never invent odds, amounts or dates that aren't on the image. If the image contains no bet slip, return an empty bets list and say what you see in problem; otherwise problem is "".`;
+Player and team names: write the player's real, full name with its official spelling (e.g. "Konata Mumpfield", "Jaxon Smith-Njigba"), even if a letter is faded or blurred on the photo. Copy numbers exactly as printed; never invent odds, amounts or dates that aren't on the image. If the image contains no bet slip, return an empty bets list and say what you see in problem; otherwise problem is "".`;
 
 // No nullable/union fields: the API limits how many a schema may have, so
 // unknown values come back as "", 0 or "none" and are treated as missing.

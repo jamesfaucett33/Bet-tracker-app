@@ -296,12 +296,12 @@ export async function findEventId(
   return null;
 }
 
-type Roster = { names: string[]; byId: Map<string, string> };
+type Roster = { names: string[]; byId: Map<string, string>; display: Map<string, string> };
 const rosters = new Map<string, Promise<Roster>>(); // "path|teamId" -> normalized names
 
 /** A team's roster (normalized names, and by ESPN player id), fetched once per session. */
 function teamRoster(path: string, teamId: string): Promise<Roster> {
-  if (!teamId) return Promise.resolve({ names: [], byId: new Map() });
+  if (!teamId) return Promise.resolve({ names: [], byId: new Map(), display: new Map() });
   const k = `${path}|${teamId}`;
   if (!rosters.has(k)) {
     rosters.set(
@@ -311,15 +311,18 @@ function teamRoster(path: string, teamId: string): Promise<Roster> {
           // Football groups players by unit; other sports list them flat.
           const people: any[] = (d.athletes ?? []).flatMap((a: any) => (a.items ? a.items : [a]));
           const byId = new Map<string, string>();
+          const display = new Map<string, string>();
           for (const a of people) {
-            const n = norm(a.fullName ?? a.displayName ?? '');
+            const full = String(a.fullName ?? a.displayName ?? '');
+            const n = norm(full);
             if (n && a.id) byId.set(String(a.id), n);
+            if (n) display.set(n, full);
           }
-          return { names: [...byId.values()], byId };
+          return { names: [...display.keys()], byId, display };
         })
         .catch(() => {
           rosters.delete(k);
-          return { names: [], byId: new Map<string, string>() };
+          return { names: [], byId: new Map<string, string>(), display: new Map<string, string>() };
         }),
     );
   }
@@ -694,7 +697,19 @@ export function findPlayerKey(game: LiveGame, name: string): string | undefined 
       if (full) return full;
     }
   }
-  const names = [...game.playerNames.keys()];
+  return matchName([...game.playerNames.keys()], k);
+}
+
+/**
+ * The one name in a list (normalized names) that a typed / scanned name
+ * means: full name, a unique last name with the same first initial, or a
+ * last name one or two letters off (a misread). Undefined if none or several.
+ */
+export function matchName(names: string[], name: string): string | undefined {
+  const k = norm(name);
+  if (!k) return undefined;
+  if (names.includes(k)) return k;
+  const words = k.split(' ');
   for (let n = Math.min(3, words.length); n >= 1; n--) {
     const tail = words.slice(-n).join(' ');
     // Matching on the last name only: the first initial has to match too, so
@@ -1684,4 +1699,82 @@ export async function settleFastestTd(bet: Bet): Promise<SettleDecision> {
 export function fastestTdDecidedAt(bet: Bet): number {
   const [y, m, d] = sundayOf(bet.date).split('-').map(Number);
   return Math.min(Date.now(), new Date(y, m - 1, d, 20).getTime());
+}
+
+
+/**
+ * Fixes misread player names on a just-scanned ticket: every player in a leg
+ * is checked against both teams' ESPN rosters and spelled the way ESPN does
+ * ("Konata Mumfield" -> "Konata Mumpfield"). Returns the ticket and what
+ * was changed. Names that fit no roster player are left as read.
+ */
+export async function fixPlayerNames(bet: Bet): Promise<{ bet: Bet; fixes: string[] }> {
+  const fixes: string[] = [];
+  try {
+    const refs = betLegRefs(bet);
+    const markets = betMarkets(bet);
+    const rosterFor = new Map<string, Promise<Roster[]>>();
+    const rostersOf = (ref: GameRef) => {
+      const path = LEAGUE_PATHS[ref.league?.toUpperCase?.() ?? ''];
+      if (!path) return Promise.resolve([] as Roster[]);
+      const key = `${path}|${ref.eventId ?? ''}|${ref.away}|${ref.home}`;
+      if (!rosterFor.has(key))
+        rosterFor.set(
+          key,
+          (async () => {
+            const id = ref.eventId ?? (await findEventId(ref, bet.date, !!bet.dateGuessed));
+            if (!id) return [];
+            const sum = await getJSON(`${ESPN}/${path}/summary?event=${id}`);
+            const comps: any[] = sum.header?.competitions?.[0]?.competitors ?? [];
+            return Promise.all(comps.map((c) => teamRoster(path, String(c.team?.id ?? ''))));
+          })().catch(() => []),
+        );
+      return rosterFor.get(key)!;
+    };
+    const fixName = async (ref: GameRef | undefined, name: string): Promise<string | null> => {
+      if (!ref || !name) return null;
+      const rosters = await rostersOf(ref);
+      const display = new Map<string, string>();
+      for (const r of rosters) r.display.forEach((v, k) => display.set(k, v));
+      const hit = matchName([...display.keys()], name);
+      const proper = hit ? display.get(hit) : undefined;
+      return proper && norm(proper) !== norm(name) ? proper : null;
+    };
+    const swap = (text: string, from: string, to: string) =>
+      text.includes(from) ? text.replace(from, to) : text;
+    if (bet.legs?.length) {
+      const legs = [...bet.legs];
+      for (let i = 0; i < legs.length; i++) {
+        const m = markets[i]?.market;
+        if (m?.kind !== 'player') continue;
+        const proper = await fixName(refs[i], m.player);
+        if (!proper) continue;
+        fixes.push(`${m.player} → ${proper}`);
+        legs[i] = {
+          ...legs[i],
+          pick: swap(legs[i].pick, m.player, proper),
+          ...(legs[i].market?.kind === 'player' ? { market: { ...legs[i].market!, player: proper } as Market } : {}),
+        };
+      }
+      return { bet: fixes.length ? { ...bet, legs } : bet, fixes };
+    }
+    const m = markets[0]?.market;
+    if (m?.kind === 'player') {
+      const proper = await fixName(refs[0], m.player);
+      if (proper) {
+        fixes.push(`${m.player} → ${proper}`);
+        return {
+          bet: {
+            ...bet,
+            pick: swap(bet.pick, m.player, proper),
+            ...(bet.market?.kind === 'player' ? { market: { ...bet.market, player: proper } as Market } : {}),
+          },
+          fixes,
+        };
+      }
+    }
+  } catch {
+    // offline or ESPN hiccup: keep the names as read
+  }
+  return { bet, fixes };
 }

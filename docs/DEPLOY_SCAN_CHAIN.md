@@ -1,6 +1,6 @@
 # Turn on the cheaper slip reader (Haiku → Sonnet → retake → Opus)
 
-> Also included in this redeploy: retail tickets are logged under the **casino** printed on them (e.g. Spokane Tribe Casino), with the sportsbook company (e.g. Caesars) kept for its grading rules.
+> Also included in this redeploy: the reader writes official player spellings, and retail tickets are logged under the **casino** printed on them (e.g. Spokane Tribe Casino), with the sportsbook company (e.g. Caesars) kept for its grading rules.
 
 **For Claude on James's computer** (browser, logged in to Supabase). About 5 minutes.
 
