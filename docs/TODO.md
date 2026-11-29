@@ -46,6 +46,7 @@ Hand `docs/DEPLOY_SCAN_CHAIN.md` (and `docs/COMPUTER_TASKS.md`) to Claude on the
 - [ ] **Sign in with Google + Sign in with Apple** through Supabase (free). Apple requires its own sign-in if Google is offered; it comes with the $99/yr Apple Developer account. Google needs a free Google Cloud OAuth client.
 
 ## App Store
+- [ ] **Fantasy: "Sign in with ESPN" (main way to connect).** In the installed app, open ESPN's login in a web view, read the espn_s2 + SWID cookies it sets, and call ESPN directly from the app (no relay, no codes). Use the SWID to list the user's leagues so they just tap theirs (no league ID). Later: same idea for Yahoo (official sign-in) and Sleeper (open, username only). Keep paste-the-codes as a hidden fallback. Note: ESPN's fantasy feed is unofficial and can change.
 - [ ] In-app **Delete account** (Supabase Edge Function). Apple requires it.
 - [ ] Camera / photo permission messages in `app.json`.
 - [ ] **Privacy policy** and **support** pages (could live on betkeyper.com).
