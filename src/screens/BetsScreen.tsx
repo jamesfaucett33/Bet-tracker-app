@@ -10,6 +10,7 @@ import { daysAgoISO, settledDay, settledOrder } from '../recap';
 import { useStore } from '../store';
 import { colors, profitColor, radius, space } from '../theme';
 import { Bet } from '../types';
+import { matchesSearch } from '../search';
 import { GameCast, GameEntry, GameRow, TicketList } from './LiveScreen';
 
 type View_ = 'recent' | 'history';
@@ -21,7 +22,7 @@ const RECENT_DAYS = 7;
 /** The filter choices on All history (only values your own tickets have are shown). */
 const WHEN = ['Any time', 'Last 7 days', 'Last 30 days', 'Last 90 days'] as const;
 const WHEN_DAYS: Record<string, number> = { 'Last 7 days': 7, 'Last 30 days': 30, 'Last 90 days': 90 };
-const TYPES = ['Any type', 'Singles', 'Parlays', 'Props', 'Teasers', 'Futures'] as const;
+const TYPES = ['Any type', 'Singles', 'Parlays', 'Same game parlays', 'Props', 'Teasers', 'Futures', 'Voided legs'] as const;
 const LEGS = ['Any legs', '2 legs', '3 legs', '4 legs', '5+ legs'] as const;
 const legCount = (b: Bet) => b.legs?.length ?? 1;
 function typeOf(b: Bet): string {
@@ -117,26 +118,15 @@ export function BetsScreen({ onEditBet }: { onEditBet: (bet: Bet) => void }) {
       if (sport !== 'All' && b.sport !== sport) return false;
       if (book !== 'All' && b.book.trim() !== book) return false;
       if (from && settledDay(b) < from) return false;
-      if (type !== 'Any type' && typeOf(b) !== type) return false;
+      if (type === 'Voided legs') {
+        if (!b.legs?.some((l) => l.voided || l.result === 'void')) return false;
+      } else if (type === 'Same game parlays') {
+        if (!matchesSearch(b, 'sgp')) return false;
+      } else if (type === 'Parlays') {
+        if (legCount(b) < 2) return false;
+      } else if (type !== 'Any type' && typeOf(b) !== type) return false;
       if (legs !== 'Any legs' && legsOf(b) !== legs) return false;
-      if (q) {
-        const hay = [
-          b.pick,
-          b.book,
-          b.operator,
-          b.sport,
-          b.betType,
-          b.notes,
-          b.game?.away,
-          b.game?.home,
-          ...(b.legs?.flatMap((l) => [l.pick, l.game?.away, l.game?.home]) ?? []),
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase();
-        // Every word has to match ("lamb yards", "chiefs ml").
-        if (!q.split(/\s+/).every((w) => hay.includes(w))) return false;
-      }
+      if (q && !matchesSearch(b, q)) return false;
       return true;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -257,6 +247,35 @@ export function BetsScreen({ onEditBet }: { onEditBet: (bet: Bet) => void }) {
         ]}
       />
 
+      <View style={styles.searchRow}>
+        <TextInput
+          value={query}
+          onChangeText={(t) => {
+            setQuery(t);
+            // Search covers every ticket, so it shows All history.
+            if (t.trim() && view === 'recent') setView('history');
+          }}
+          placeholder="Search team, player, 3 leg sgp…"
+          placeholderTextColor={colors.textFaint}
+          style={[styles.search, { flex: 1, minWidth: 0 }]}
+          autoCorrect={false}
+          clearButtonMode="while-editing"
+        />
+        <Pressable
+          onPress={() => {
+            // Filters work on every ticket (All history).
+            setShowFilters((v) => (view === 'recent' ? true : !v));
+            setView('history');
+          }}
+          style={[styles.filterBtn, (showFilters || active.length > 0) && styles.filterBtnOn]}
+          accessibilityRole="button"
+          accessibilityLabel="Filters"
+        >
+          <Text style={[styles.filterBtnText, (showFilters || active.length > 0) && { color: colors.bg }]}>
+            Filters{active.length ? ` (${active.length})` : ''}
+          </Text>
+        </Pressable>
+      </View>
       {view === 'recent' ? (
         <>
           {toSettle.length ? (
@@ -289,27 +308,6 @@ export function BetsScreen({ onEditBet }: { onEditBet: (bet: Bet) => void }) {
         </>
       ) : (
         <>
-          <View style={styles.searchRow}>
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search players, teams, ticket #"
-              placeholderTextColor={colors.textFaint}
-              style={[styles.search, { flex: 1, minWidth: 0 }]}
-              autoCorrect={false}
-              clearButtonMode="while-editing"
-            />
-            <Pressable
-              onPress={() => setShowFilters((v) => !v)}
-              style={[styles.filterBtn, (showFilters || active.length > 0) && styles.filterBtnOn]}
-              accessibilityRole="button"
-              accessibilityLabel="Filters"
-            >
-              <Text style={[styles.filterBtnText, (showFilters || active.length > 0) && { color: colors.bg }]}>
-                Filters{active.length ? ` (${active.length})` : ''}
-              </Text>
-            </Pressable>
-          </View>
           {resultFilter}
           {showFilters ? (
             <View style={styles.fPanel}>
