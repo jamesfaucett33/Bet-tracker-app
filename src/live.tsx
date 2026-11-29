@@ -241,8 +241,20 @@ export async function findEventId(
   const offsets = dateGuessed
     ? [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6, -7]
     : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, -1];
-  for (const offset of offsets) {
-    const data = await scoreboard(path, ymd(betDate, offset));
+  const days = offsets.map((o) => ymd(betDate, o));
+  // Backup when nothing turns up (a misread date, or a bet placed weeks
+  // early): both teams' game within a week of today, never before the bet date.
+  if (game.away && game.home) {
+    const d = new Date();
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const placed = ymd(betDate, 0);
+    for (const o of [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6, -7, 7]) {
+      const day = ymd(today, o);
+      if (day >= placed && !days.includes(day)) days.push(day);
+    }
+  }
+  for (const day of days) {
+    const data = await scoreboard(path, day);
     for (const ev of data.events ?? []) {
       const teams = (ev.competitions?.[0]?.competitors ?? []).map(toTeam);
       const ok = (name: string) => !name || teams.some((t: TeamScore) => teamMatches(t, name));
