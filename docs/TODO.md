@@ -2,6 +2,34 @@
 
 Things to add once the core app is fine-tuned.
 
+## Tomorrow: more checks before a ticket lands in "Needs your call"
+Goal: "Needs your call" is the last resort, only after every automatic check has failed, and it always says exactly why.
+
+**Finding the right game**
+- [ ] Read each leg's **Event Time** from the slip (Caesars prints "Event Time: Nov 15 2026 | 10:00am" on every leg). Add `event_date` per leg to the scan spec and match games by that date first, instead of the placed date.
+- [ ] Search by **either team** when only one is known, and by the player's team (from the ESPN roster) when the leg names only a player.
+- [ ] Wider window for bets placed weeks early; handle neutral-site / international games and college team names (e.g. "Washington Huskies" vs "Washington").
+- [ ] Never pin a leg to the ticket's game on a multi-game parlay (fixed by moving the leg after the fact; stop the wrong pin at the source).
+
+**Finding the player**
+- [ ] Name variants: Jr. / Sr. / II / III, hyphens and apostrophes (St. Brown, Smith-Njigba, Ja'Marr), accents, nicknames (e.g. "Hollywood" Brown), initials ("C. Lamb").
+- [ ] If not in the box score: check the team's game-day roster and ESPN athlete search before saying "Player not found".
+- [ ] Confirm the player's team matches one of the two teams in the game (catches wrong-game matches early).
+
+**Grading more bet types instead of asking**
+- [ ] 1st half / 2nd half / quarter spreads, totals and moneylines (ESPN line scores have every quarter).
+- [ ] First / last TD scorer (scoring plays), longest reception / rush, double-double, race to X points, team totals by half.
+- [ ] Same-game parlay with a void leg and no per-leg odds: estimate the reduced payout and mark it "estimated" instead of asking.
+- [ ] Teasers with a pushed leg (per-book rule from GRADING_RULES.md).
+
+**Second opinion before asking**
+- [ ] Send the leg text + that game's box score to a cheap Claude model (Haiku) to grade any leg the rules couldn't; use its answer only when it's confident and it agrees with the stats, else ask.
+
+**Visibility**
+- [ ] Every "Needs your call" ticket shows the one reason (game not found / player not found / bet type not supported / void needs payout), and the app logs counts by reason so we can fix the biggest bucket first.
+- [ ] A debug view (staff only) listing each needs-your-call ticket with what the app tried.
+- [ ] Re-run the 40-slip audit (scratchpad `audit.ts` + slips) after every grading change; add the Allen/Cyrus Allen and wrong-game cases to the regression suite.
+
 ## Waiting on the computer (James's logins)
 Hand `docs/DEPLOY_SCAN_CHAIN.md` (and `docs/COMPUTER_TASKS.md`) to Claude on the computer, or connect it to a session (Claude desktop app → Settings → Claude Code → Remote Control, pick the BetKeyper folder):
 - [ ] Re-run `supabase/setup-plans.sql` and redeploy `scan-slip`: turns on the cheaper reader (Haiku → Sonnet → retake → Opus) and logging retail tickets under the casino (e.g. Spokane Tribe Casino). Then rescan 4 tickets and check `scan_costs`.
