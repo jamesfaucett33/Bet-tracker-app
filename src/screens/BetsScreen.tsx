@@ -133,6 +133,9 @@ export function BetsScreen({ onEditBet }: { onEditBet: (bet: Bet) => void }) {
   }, [past, result, sport, book, when, type, legs, query]);
 
   const active: [string, () => void][] = [
+    ...(result !== 'all'
+      ? [[result === 'won' ? 'Won' : result === 'lost' ? 'Lost' : 'Push', () => setResult('all')] as [string, () => void]]
+      : []),
     ...(when !== 'Any time' ? [[when, () => setWhen('Any time')] as [string, () => void]] : []),
     ...(sport !== 'All' ? [[sport, () => setSport('All')] as [string, () => void]] : []),
     ...(book !== 'All' ? [[book, () => setBook('All')] as [string, () => void]] : []),
@@ -140,6 +143,7 @@ export function BetsScreen({ onEditBet }: { onEditBet: (bet: Bet) => void }) {
     ...(legs !== 'Any legs' ? [[legs, () => setLegs('Any legs')] as [string, () => void]] : []),
   ];
   const clearAll = () => {
+    setResult('all');
     setWhen('Any time');
     setSport('All');
     setBook('All');
@@ -310,6 +314,17 @@ export function BetsScreen({ onEditBet }: { onEditBet: (bet: Bet) => void }) {
           {resultFilter}
           {showFilters ? (
             <View style={styles.fPanel}>
+              {group(
+                'Result',
+                [
+                  ['Won', count('won')],
+                  ['Lost', count('lost')],
+                  ...(count('push') ? [['Push', count('push')] as [string, number]] : []),
+                ] as [string, number][],
+                result === 'all' ? 'Any result' : result === 'won' ? 'Won' : result === 'lost' ? 'Lost' : 'Push',
+                (v) => setResult(v === 'Won' ? 'won' : v === 'Lost' ? 'lost' : v === 'Push' ? 'push' : 'all'),
+                'Any result',
+              )}
               {group('When', WHEN, when, setWhen, 'Any time')}
               {group('Sport', sports, sport, setSport, 'All')}
               {group('Book', books, book, setBook, 'All')}
