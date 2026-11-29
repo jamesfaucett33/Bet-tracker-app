@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, Card, Field, SectionTitle, notify } from '../components/ui';
 import {
@@ -9,6 +9,9 @@ import {
   FantasyPlayer,
   FantasySide,
   FantasyWeek,
+  fetchNflWeek,
+  gameLabel,
+  NflGame,
   loadFantasyConfig,
   loadFantasyFromAccount,
   parseLeagueId,
@@ -30,6 +33,9 @@ const norm = (s: string) =>
     .replace(/[^a-z ]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+/** This week's NFL games by team, for each player's game status. */
+const GamesCtx = createContext<Record<string, NflGame>>({});
+
 const INJ: Record<string, string> = { QUESTIONABLE: 'Q', DOUBTFUL: 'D', OUT: 'OUT', INJURY_RESERVE: 'IR', SUSPENSION: 'SUS' };
 
 /**
@@ -45,6 +51,7 @@ export function FantasyScreen() {
   const [loading, setLoading] = useState(false);
   const [editing, setEditing] = useState(false);
   const [pickingTeam, setPickingTeam] = useState(false);
+  const [games, setGames] = useState<Record<string, NflGame>>({});
   // Connected on another device? Pick it up from the account.
   const [checkingAccount, setCheckingAccount] = useState(!cfg);
   useEffect(() => {
@@ -64,7 +71,9 @@ export function FantasyScreen() {
   const load = useCallback(async (c: FantasyConfig) => {
     setLoading(true);
     try {
-      setWeek(await fetchFantasyWeek(c));
+      const [w, g] = await Promise.all([fetchFantasyWeek(c), fetchNflWeek().catch(() => null)]);
+      setWeek(w);
+      if (g) setGames(g);
       setError(null);
     } catch (e) {
       setError(e instanceof FantasyError ? e : new FantasyError('Something went wrong.', 'network'));
@@ -152,6 +161,7 @@ export function FantasyScreen() {
   const onBet = (p: FantasyPlayer) => betPlayers.has(norm(p.name));
 
   return (
+    <GamesCtx.Provider value={games}>
     <ScrollView
       contentContainerStyle={styles.container}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load(cfg)} tintColor={colors.accent} />}
@@ -213,6 +223,7 @@ export function FantasyScreen() {
       </Card>
       <Text style={styles.foot}>Updates every minute · pull down to refresh</Text>
     </ScrollView>
+    </GamesCtx.Provider>
   );
 }
 
@@ -323,12 +334,29 @@ function Side({
       ) : null}
       <Text style={[styles.bigPts, lead && { color: colors.accent }]}>{pts(side.pts)}</Text>
       <Text style={styles.proj}>proj {pts1(side.proj)}</Text>
+      <PlayCounts side={side} />
     </View>
   );
 }
 
+/** "2 in play · 5 yet to play" for one team's starters. */
+function PlayCounts({ side }: { side: FantasySide }) {
+  const games = useContext(GamesCtx);
+  if (!Object.keys(games).length) return null;
+  const inPlay = side.starters.filter((p) => games[p.team]?.state === 'in').length;
+  const yet = side.starters.filter((p) => games[p.team]?.state === 'pre').length;
+  return (
+    <Text style={styles.counts}>
+      <Text style={inPlay ? { color: colors.toPlay } : undefined}>{inPlay} in play</Text> · {yet} yet to play
+    </Text>
+  );
+}
+
 function PlayerCell({ p, onBet, right }: { p?: FantasyPlayer; onBet: boolean; right?: boolean }) {
+  const games = useContext(GamesCtx);
   if (!p) return <View style={{ flex: 1 }} />;
+  const g = p.team ? games[p.team] : undefined;
+  const known = Object.keys(games).length > 0;
   const inj = INJ[p.inj];
   const parts = p.name.split(' ');
   const short = p.pos === 'D/ST' || parts.length < 2 ? p.name : `${parts[0][0]}. ${parts.slice(1).join(' ')}`;
@@ -340,8 +368,12 @@ function PlayerCell({ p, onBet, right }: { p?: FantasyPlayer; onBet: boolean; ri
           {short}
           {inj ? <Text style={styles.inj}> {inj}</Text> : null}
         </Text>
-        <Text style={styles.pTeam}>
-          {p.team || '—'} · proj {pts1(p.proj)}
+        <Text style={styles.pTeam} numberOfLines={1}>
+          {p.team || '—'}
+          {known ? (
+            <Text style={g?.state === 'in' ? styles.live : undefined}> · {gameLabel(g)}</Text>
+          ) : null}
+          {g?.state === 'post' ? '' : ` · proj ${pts1(p.proj)}`}
         </Text>
       </View>
       <Text style={styles.pPts}>{pts1(p.pts)}</Text>
@@ -545,6 +577,8 @@ const styles = StyleSheet.create({
     marginBottom: space.sm,
   },
   youText: { color: colors.textDim, fontSize: 14, fontWeight: '700', marginTop: 4 },
+  counts: { color: colors.textDim, fontSize: 11, fontWeight: '700', marginTop: 2 },
+  live: { color: colors.toPlay, fontWeight: '800' },
   toggle: { color: colors.accent, fontSize: 14, fontWeight: '800', textAlign: 'center', paddingBottom: space.md },
   benchBtn: { alignItems: 'center', paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: colors.border + '55' },
   howTitle: { color: colors.text, fontSize: 16, fontWeight: '900', marginBottom: space.sm },

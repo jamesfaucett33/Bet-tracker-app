@@ -299,3 +299,49 @@ export function parseLeagueId(text: string): string | null {
   const m = /leagueId=(\d+)/i.exec(t) ?? /^(\d{3,12})$/.exec(t);
   return m ? m[1] : null;
 }
+
+/** Where an NFL team's game stands this week. */
+export interface NflGame {
+  state: 'pre' | 'in' | 'post';
+  /** Live: "Q3 5:12"; done: "Final". */
+  detail: string;
+  /** Kickoff (ms). */
+  start: number;
+}
+
+const ABBR_FIX: Record<string, string> = { WAS: 'WSH', JAC: 'JAX', LA: 'LAR', OAK: 'LV', SD: 'LAC', ARZ: 'ARI' };
+
+/** This week's NFL games by team abbreviation ("KC" → its game). Teams on a bye are missing. */
+export async function fetchNflWeek(): Promise<Record<string, NflGame>> {
+  const res = await fetch('https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard');
+  if (!res.ok) return {};
+  const data = await res.json();
+  const out: Record<string, NflGame> = {};
+  for (const ev of data.events ?? []) {
+    const comp = ev.competitions?.[0];
+    const st = comp?.status?.type ?? ev.status?.type ?? {};
+    const state: NflGame['state'] = st.state === 'in' ? 'in' : st.state === 'post' && st.completed !== false ? 'post' : 'pre';
+    const game: NflGame = {
+      state,
+      detail: state === 'post' ? 'Final' : String(st.shortDetail ?? st.detail ?? ''),
+      start: Date.parse(comp?.date ?? ev.date ?? '') || 0,
+    };
+    for (const c of comp?.competitors ?? []) {
+      const a = String(c.team?.abbreviation ?? '').toUpperCase();
+      if (a) out[ABBR_FIX[a] ?? a] = game;
+    }
+  }
+  return out;
+}
+
+/** What to show for a player's game: time left, kickoff, Final or BYE. */
+export function gameLabel(g: NflGame | undefined): string {
+  if (!g) return 'BYE';
+  if (g.state === 'post') return 'Final';
+  if (g.state === 'in') return g.detail.replace(/\s*-\s*/, ' ').replace(/(\d)(st|nd|rd|th)\b/, 'Q$1').replace(/^(\d+:\d+) (Q\d)$/, '$2 $1') || 'Live';
+  const d = new Date(g.start);
+  if (!g.start) return g.detail;
+  const day = d.toLocaleDateString('en-US', { weekday: 'short' });
+  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(':00', '');
+  return `${day} ${time}`;
+}
