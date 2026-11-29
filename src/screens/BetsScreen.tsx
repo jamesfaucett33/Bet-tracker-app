@@ -134,10 +134,24 @@ export function BetsScreen({ onEditBet }: { onEditBet: (bet: Bet) => void }) {
     );
   }
 
-  const rows = byDay(view === 'recent' ? recent : filtered);
-  const shown = view === 'recent' ? recent : filtered;
+  const recentShown = result === 'all' ? recent : recent.filter((b) => b.status === result);
+  const shown = view === 'recent' ? recentShown : filtered;
+  const rows = byDay(shown);
   const total = shown.reduce((s, b) => s + betProfit(b), 0);
-  const count = (s: ResultFilter) => past.filter((b) => b.status === s).length;
+  const pool = view === 'recent' ? recent : past;
+  const count = (s: ResultFilter) => pool.filter((b) => b.status === s).length;
+  const resultFilter = (
+    <Segmented<ResultFilter>
+      value={result}
+      onChange={setResult}
+      options={[
+        { value: 'all', label: `All (${pool.length})` },
+        { value: 'won', label: `Won (${count('won')})` },
+        { value: 'lost', label: `Lost (${count('lost')})` },
+        { value: 'push', label: `Push (${count('push')})` },
+      ]}
+    />
+  );
 
   const header = (
     <View style={{ gap: space.md, marginBottom: space.md }}>
@@ -178,6 +192,7 @@ export function BetsScreen({ onEditBet }: { onEditBet: (bet: Bet) => void }) {
             </View>
           ) : null}
           <SectionTitle>Recent tickets</SectionTitle>
+          {resultFilter}
         </>
       ) : (
         <>
@@ -190,16 +205,7 @@ export function BetsScreen({ onEditBet }: { onEditBet: (bet: Bet) => void }) {
             autoCorrect={false}
             clearButtonMode="while-editing"
           />
-          <Segmented<ResultFilter>
-            value={result}
-            onChange={setResult}
-            options={[
-              { value: 'all', label: 'All' },
-              { value: 'won', label: `Won (${count('won')})` },
-              { value: 'lost', label: `Lost (${count('lost')})` },
-              { value: 'push', label: `Push (${count('push')})` },
-            ]}
-          />
+          {resultFilter}
           {sports.length > 2 ? <ChipRow options={sports} value={sport} onChange={setSport} /> : null}
         </>
       )}
@@ -236,7 +242,9 @@ export function BetsScreen({ onEditBet }: { onEditBet: (bet: Bet) => void }) {
         <View style={styles.empty}>
           <Text style={styles.emptyTitle}>
             {view === 'recent'
-              ? `Nothing settled in the last ${RECENT_DAYS} days`
+              ? result !== 'all' && recent.length
+                ? `No ${result === 'won' ? 'wins' : result === 'lost' ? 'losses' : 'pushes'} in the last ${RECENT_DAYS} days`
+                : `Nothing settled in the last ${RECENT_DAYS} days`
               : past.length === 0
                 ? 'No finished tickets yet'
                 : 'No matching tickets'}
