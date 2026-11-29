@@ -44,6 +44,7 @@ export function FantasyScreen() {
   const [error, setError] = useState<FantasyError | null>(null);
   const [loading, setLoading] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [pickingTeam, setPickingTeam] = useState(false);
   // Connected on another device? Pick it up from the account.
   const [checkingAccount, setCheckingAccount] = useState(!cfg);
   useEffect(() => {
@@ -129,14 +130,16 @@ export function FantasyScreen() {
     );
 
   // No team picked yet (or it left the league): pick one.
-  if (cfg.teamId === undefined || !week.teams[cfg.teamId])
+  if (pickingTeam || cfg.teamId === undefined || !week.teams[cfg.teamId])
     return (
       <TeamPicker
         week={week}
+        current={cfg.teamId}
         onPick={(id) => {
           const next = { ...cfg, teamId: id };
           saveFantasyConfig(next);
           setCfg(next);
+          setPickingTeam(false);
         }}
       />
     );
@@ -159,6 +162,12 @@ export function FantasyScreen() {
             🏈 {week.leagueName}
           </Text>
           <Text style={styles.weekText}>Week {week.week} · ESPN</Text>
+          <Pressable onPress={() => setPickingTeam(true)} accessibilityRole="button" hitSlop={8}>
+            <Text style={styles.youText}>
+              You: <Text style={{ color: colors.text }}>{week.teams[cfg.teamId]?.name}</Text>
+              <Text style={styles.link}>  · Switch team</Text>
+            </Text>
+          </Pressable>
         </View>
         <Pressable onPress={() => setEditing(true)} accessibilityRole="button" hitSlop={10}>
           <Text style={styles.link}>Change</Text>
@@ -340,14 +349,19 @@ function PlayerCell({ p, onBet, right }: { p?: FantasyPlayer; onBet: boolean; ri
   );
 }
 
-function TeamPicker({ week, onPick }: { week: FantasyWeek; onPick: (id: number) => void }) {
+function TeamPicker({ week, current, onPick }: { week: FantasyWeek; current?: number; onPick: (id: number) => void }) {
   return (
     <ScrollView contentContainerStyle={styles.container}>
       <Text style={styles.league}>🏈 {week.leagueName}</Text>
       <Text style={[styles.weekText, { marginBottom: space.lg }]}>Which team is yours?</Text>
       {Object.values(week.teams).map((t) => (
-        <Pressable key={t.id} onPress={() => onPick(t.id)} accessibilityRole="button" style={styles.pickRow}>
-          <Text style={styles.standName}>{t.name}</Text>
+        <Pressable
+          key={t.id}
+          onPress={() => onPick(t.id)}
+          accessibilityRole="button"
+          style={[styles.pickRow, t.id === current && { borderColor: colors.accent }]}
+        >
+          <Text style={styles.standName}>{t.id === current ? '✓ ' : ''}{t.name}</Text>
           <Text style={styles.standRec}>
             {t.wins}-{t.losses}
           </Text>
@@ -530,6 +544,7 @@ const styles = StyleSheet.create({
     padding: space.md,
     marginBottom: space.sm,
   },
+  youText: { color: colors.textDim, fontSize: 14, fontWeight: '700', marginTop: 4 },
   toggle: { color: colors.accent, fontSize: 14, fontWeight: '800', textAlign: 'center', paddingBottom: space.md },
   benchBtn: { alignItems: 'center', paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: colors.border + '55' },
   howTitle: { color: colors.text, fontSize: 16, fontWeight: '900', marginBottom: space.sm },
