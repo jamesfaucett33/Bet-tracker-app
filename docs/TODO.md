@@ -2,6 +2,11 @@
 
 Things to add once the core app is fine-tuned.
 
+## Waiting on the computer (James's logins)
+Hand `docs/DEPLOY_SCAN_CHAIN.md` (and `docs/COMPUTER_TASKS.md`) to Claude on the computer, or connect it to a session (Claude desktop app → Settings → Claude Code → Remote Control, pick the BetKeyper folder):
+- [ ] Re-run `supabase/setup-plans.sql` and redeploy `scan-slip`: turns on the cheaper reader (Haiku → Sonnet → retake → Opus) and logging retail tickets under the casino (e.g. Spokane Tribe Casino). Then rescan 4 tickets and check `scan_costs`.
+- [ ] Domain / Cloudflare, Resend email, Supabase login URLs (COMPUTER_TASKS.md).
+
 ## Domain & email (start with these)
 - [ ] **Buy betkeyper.com + betkeyper.app** on GoDaddy and host on Cloudflare Pages (see `DOMAIN_SETUP_GODADDY.md`).
 - [ ] **Move the app to betkeyper.com** (Cloudflare Pages, built with EXPO_ROOT=1 so it serves from the root), update the Supabase Site URL and redirect URLs, forward the old github.io link. Remind testers to sign in first (bets saved only in the browser don't carry over).
