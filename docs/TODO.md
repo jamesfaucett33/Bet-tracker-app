@@ -35,7 +35,7 @@ Things to add once the core app is fine-tuned.
 - [ ] Build the push sender (Edge Function on a 2-minute schedule) and add the APNs key at launch — plan in `docs/NOTIFICATIONS.md`.
 
 ## Features
-- [ ] **Stats by number of legs**: a "Legs" breakdown (straight, 2-leg, 3-leg, 4-leg, 5+), each with record, win rate, profit and ROI; tap a row to see those tickets (recent wins first). Could sit next to the Dashboard's Sport / Bet Type / Sportsbook breakdown, plus a legs filter on the Past tab.
+- [ ] **Stats by number of legs** (Past → All history now has a Legs filter: 2 / 3 / 4 / 5+): a "Legs" breakdown (straight, 2-leg, 3-leg, 4-leg, 5+), each with record, win rate, profit and ROI; tap a row to see those tickets (recent wins first). Could sit next to the Dashboard's Sport / Bet Type / Sportsbook breakdown, plus a legs filter on the Past tab.
 - [ ] **Free AI scanning** for signed-in users: Anthropic API key, saved as a Supabase secret, deploy the scan function.
 - [ ] Save the chosen team to the account, so it follows you to other devices.
 
