@@ -302,6 +302,7 @@ export function parseLeagueId(text: string): string | null {
 
 /** Where an NFL team's game stands this week. */
 export interface NflGame {
+  eventId: string;
   state: 'pre' | 'in' | 'post';
   /** Live: "Q3 5:12"; done: "Final". */
   detail: string;
@@ -322,6 +323,7 @@ export async function fetchNflWeek(): Promise<Record<string, NflGame>> {
     const st = comp?.status?.type ?? ev.status?.type ?? {};
     const state: NflGame['state'] = st.state === 'in' ? 'in' : st.state === 'post' && st.completed !== false ? 'post' : 'pre';
     const game: NflGame = {
+      eventId: String(ev.id ?? ''),
       state,
       detail: state === 'post' ? 'Final' : String(st.shortDetail ?? st.detail ?? ''),
       start: Date.parse(comp?.date ?? ev.date ?? '') || 0,
@@ -344,4 +346,27 @@ export function gameLabel(g: NflGame | undefined): string {
   const day = d.toLocaleDateString('en-US', { weekday: 'short' });
   const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(':00', '');
   return `${day} ${time}`;
+}
+
+/** A player's line from a box score, e.g. "18/27 242 pass 2TD · 4-21 rush". */
+export function statLine(groups: Record<string, Record<string, string>> | undefined): string {
+  if (!groups) return '';
+  const n = (g: string, k: string) => Number(String(groups[g]?.[k] ?? '0').split('/')[0]) || 0;
+  const td = (g: string) => (n(g, 'TD') ? ` ${n(g, 'TD')}TD` : '');
+  const parts: string[] = [];
+  if (groups.passing) {
+    const ca = groups.passing['C/ATT'] ?? '';
+    const int = n('passing', 'INT');
+    parts.push(`${ca} ${n('passing', 'YDS')} pass${td('passing')}${int ? ` ${int}INT` : ''}`.trim());
+  }
+  if (groups.rushing) parts.push(`${n('rushing', 'CAR')}-${n('rushing', 'YDS')} rush${td('rushing')}`);
+  if (groups.receiving) parts.push(`${n('receiving', 'REC')}-${n('receiving', 'YDS')} rec${td('receiving')}`);
+  if (groups.kicking) {
+    const fg = groups.kicking.FG;
+    const xp = groups.kicking.XP;
+    parts.push([fg ? `${fg} FG` : '', xp ? `${xp} XP` : ''].filter(Boolean).join(' '));
+  }
+  // A receiver with nothing to show crowds out a QB's or back's real line.
+  const shown = parts.length > 1 ? parts.filter((x) => x !== '0-0 rec' && x !== '0-0 rush') : parts;
+  return shown.filter(Boolean).join(' · ');
 }

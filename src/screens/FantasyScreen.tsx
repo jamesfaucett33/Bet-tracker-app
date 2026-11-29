@@ -11,6 +11,7 @@ import {
   FantasyWeek,
   fetchNflWeek,
   gameLabel,
+  statLine,
   NflGame,
   loadFantasyConfig,
   loadFantasyFromAccount,
@@ -19,6 +20,7 @@ import {
   winChance,
 } from '../fantasy';
 import { betMarkets } from '../markets';
+import { fetchLiveGame, findPlayerKey, LiveGame } from '../live';
 import { useStore } from '../store';
 import { colors, radius, space } from '../theme';
 
@@ -35,6 +37,36 @@ const norm = (s: string) =>
     .trim();
 /** This week's NFL games by team, for each player's game status. */
 const GamesCtx = createContext<Record<string, NflGame>>({});
+/** Box scores by ESPN event id, for each player's stat line. */
+const BoxCtx = createContext<Record<string, LiveGame>>({});
+const finals = new Map<string, LiveGame>(); // finished games never change
+
+/** Box scores for every live or finished game with a player from these matchups. */
+async function loadBoxes(week: FantasyWeek, games: Record<string, NflGame>): Promise<Record<string, LiveGame>> {
+  const teams = new Set<string>();
+  for (const m of week.matchups)
+    for (const side of [m.home, m.away]) for (const p of [...side.starters, ...side.bench]) if (p.team) teams.add(p.team);
+  const ids = new Set<string>();
+  for (const t of teams) {
+    const g = games[t];
+    if (g && g.state !== 'pre' && g.eventId) ids.add(g.eventId);
+  }
+  const out: Record<string, LiveGame> = {};
+  await Promise.all(
+    [...ids].map(async (id) => {
+      const cached = finals.get(id);
+      if (cached) {
+        out[id] = cached;
+        return;
+      }
+      const g = await fetchLiveGame('NFL', id).catch(() => null);
+      if (!g) return;
+      out[id] = g;
+      if (g.state === 'post') finals.set(id, g);
+    }),
+  );
+  return out;
+}
 
 const INJ: Record<string, string> = { QUESTIONABLE: 'Q', DOUBTFUL: 'D', OUT: 'OUT', INJURY_RESERVE: 'IR', SUSPENSION: 'SUS' };
 
@@ -52,6 +84,7 @@ export function FantasyScreen() {
   const [editing, setEditing] = useState(false);
   const [pickingTeam, setPickingTeam] = useState(false);
   const [games, setGames] = useState<Record<string, NflGame>>({});
+  const [boxes, setBoxes] = useState<Record<string, LiveGame>>({});
   // Connected on another device? Pick it up from the account.
   const [checkingAccount, setCheckingAccount] = useState(!cfg);
   useEffect(() => {
@@ -73,7 +106,10 @@ export function FantasyScreen() {
     try {
       const [w, g] = await Promise.all([fetchFantasyWeek(c), fetchNflWeek().catch(() => null)]);
       setWeek(w);
-      if (g) setGames(g);
+      if (g) {
+        setGames(g);
+        loadBoxes(w, g).then(setBoxes).catch(() => {});
+      }
       setError(null);
     } catch (e) {
       setError(e instanceof FantasyError ? e : new FantasyError('Something went wrong.', 'network'));
@@ -162,6 +198,7 @@ export function FantasyScreen() {
 
   return (
     <GamesCtx.Provider value={games}>
+    <BoxCtx.Provider value={boxes}>
     <ScrollView
       contentContainerStyle={styles.container}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load(cfg)} tintColor={colors.accent} />}
@@ -223,6 +260,7 @@ export function FantasyScreen() {
       </Card>
       <Text style={styles.foot}>Updates every minute · pull down to refresh</Text>
     </ScrollView>
+    </BoxCtx.Provider>
     </GamesCtx.Provider>
   );
 }
@@ -354,8 +392,12 @@ function PlayCounts({ side }: { side: FantasySide }) {
 
 function PlayerCell({ p, onBet, right }: { p?: FantasyPlayer; onBet: boolean; right?: boolean }) {
   const games = useContext(GamesCtx);
+  const boxes = useContext(BoxCtx);
   if (!p) return <View style={{ flex: 1 }} />;
   const g = p.team ? games[p.team] : undefined;
+  const box = g ? boxes[g.eventId] : undefined;
+  const key = box && p.pos !== 'D/ST' ? findPlayerKey(box, p.name) : undefined;
+  const line = key ? statLine(box!.players.get(key)) : '';
   const known = Object.keys(games).length > 0;
   const inj = INJ[p.inj];
   const parts = p.name.split(' ');
@@ -375,6 +417,11 @@ function PlayerCell({ p, onBet, right }: { p?: FantasyPlayer; onBet: boolean; ri
           ) : null}
           {g?.state === 'post' ? '' : ` · proj ${pts1(p.proj)}`}
         </Text>
+        {line ? (
+          <Text style={[styles.statLine, right && { textAlign: 'right' }]} numberOfLines={2}>
+            {line}
+          </Text>
+        ) : null}
       </View>
       <Text style={styles.pPts}>{pts1(p.pts)}</Text>
     </View>
@@ -578,6 +625,7 @@ const styles = StyleSheet.create({
   },
   youText: { color: colors.textDim, fontSize: 14, fontWeight: '700', marginTop: 4 },
   counts: { color: colors.textDim, fontSize: 11, fontWeight: '700', marginTop: 2 },
+  statLine: { color: colors.sky, fontSize: 11, fontWeight: '700' },
   live: { color: colors.toPlay, fontWeight: '800' },
   toggle: { color: colors.accent, fontSize: 14, fontWeight: '800', textAlign: 'center', paddingBottom: space.md },
   benchBtn: { alignItems: 'center', paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: colors.border + '55' },
