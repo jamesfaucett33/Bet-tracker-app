@@ -95,13 +95,13 @@ export function tickerItems(
 
 // ---------- leaders & busts ----------
 
-/** Starters whose game is over (or nearly) and scored far under projection. */
+/** Starters whose game is over (or nearly) and scored well under projection, worst first. */
 export function busts(week: FantasyWeek, games: Record<string, NflGame>) {
   return startersWithOwner(week)
     .filter(({ p }) => {
       const g = games[p.team];
       const over = g?.state === 'post' || (g?.state === 'in' && /Q4|4th/i.test(g.detail));
-      return over && p.proj >= 6 && p.pts < Math.min(5, p.proj * 0.4);
+      return over && p.proj >= 5 && p.pts < p.proj * 0.6;
     })
     .sort((a, b) => b.p.proj - b.p.pts - (a.p.proj - a.p.pts));
 }
@@ -115,24 +115,18 @@ export function LeadersBusts({
   games: Record<string, NflGame>;
   myTeamId?: number;
 }) {
-  const [tab, setTab] = useState<'leaders' | 'losers' | 'busts'>('leaders');
+  const [tab, setTab] = useState<'leaders' | 'busts'>('leaders');
   const all = startersWithOwner(week);
-  const started = all.filter(({ p }) => games[p.team] && games[p.team].state !== 'pre');
   const list =
-    tab === 'leaders'
-      ? [...all].sort((a, b) => b.p.pts - a.p.pts).slice(0, 8)
-      : tab === 'losers'
-        ? [...started].sort((a, b) => a.p.pts - b.p.pts).slice(0, 8)
-        : busts(week, games).slice(0, 8);
+    tab === 'leaders' ? [...all].sort((a, b) => b.p.pts - a.p.pts).slice(0, 8) : busts(week, games).slice(0, 8);
   return (
     <Card style={{ padding: 0 }}>
       <View style={{ padding: space.sm }}>
-        <Segmented<'leaders' | 'losers' | 'busts'>
+        <Segmented<'leaders' | 'busts'>
           value={tab}
           onChange={setTab}
           options={[
             { value: 'leaders', label: '🔥 Leaders' },
-            { value: 'losers', label: '📉 Losers' },
             { value: 'busts', label: '🥶 Busts' },
           ]}
         />
