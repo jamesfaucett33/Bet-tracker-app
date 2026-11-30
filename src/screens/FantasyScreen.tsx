@@ -20,6 +20,7 @@ import {
   winChance,
 } from '../fantasy';
 import { betMarkets } from '../markets';
+import { CelebrationPop, FantasyTicker, LeadersBusts, Standings, tickerItems, useCelebrations } from '../components/FantasyExtras';
 import { fetchLiveGame, findPlayerKey, LiveGame } from '../live';
 import { useStore } from '../store';
 import { colors, radius, space } from '../theme';
@@ -136,6 +137,8 @@ export function FantasyScreen() {
     return s;
   }, [bets]);
 
+  const { moment, clear } = useCelebrations(week, cfg?.teamId);
+
   if (!cfg && checkingAccount)
     return (
       <View style={styles.center}>
@@ -191,9 +194,6 @@ export function FantasyScreen() {
 
   const mine = week.matchups.find((m) => m.home.teamId === cfg.teamId || m.away.teamId === cfg.teamId);
   const others = week.matchups.filter((m) => m !== mine);
-  const standings = Object.values(week.teams).sort(
-    (a, b) => b.wins - a.wins || a.losses - b.losses || b.pointsFor - a.pointsFor,
-  );
   const onBet = (p: FantasyPlayer) => betPlayers.has(norm(p.name));
 
   return (
@@ -221,6 +221,7 @@ export function FantasyScreen() {
         </Pressable>
       </View>
       {error ? <Text style={styles.stale}>⚠️ {error.message} Showing the last scores.</Text> : null}
+      <FantasyTicker items={tickerItems(week, cfg.teamId, games)} />
 
       {mine ? (
         <MatchupCard
@@ -242,24 +243,14 @@ export function FantasyScreen() {
         <MatchupCard key={m.id} week={week} us={m.away} them={m.home} onBet={onBet} />
       ))}
 
+      <SectionTitle>This week</SectionTitle>
+      <LeadersBusts week={week} games={games} myTeamId={cfg.teamId} />
+
       <SectionTitle>Standings</SectionTitle>
-      <Card style={{ padding: 0 }}>
-        {standings.map((t, i) => (
-          <View key={t.id} style={[styles.standRow, i > 0 && styles.divider, t.id === cfg.teamId && styles.meRow]}>
-            <Text style={styles.rank}>{i + 1}</Text>
-            <Text style={[styles.standName, t.id === cfg.teamId && { color: colors.accent }]} numberOfLines={1}>
-              {t.name}
-            </Text>
-            <Text style={styles.standRec}>
-              {t.wins}-{t.losses}
-              {t.ties ? `-${t.ties}` : ''}
-            </Text>
-            <Text style={styles.standPf}>{pts1(t.pointsFor)}</Text>
-          </View>
-        ))}
-      </Card>
+      <Standings week={week} myTeamId={cfg.teamId} />
       <Text style={styles.foot}>Updates every minute · pull down to refresh</Text>
     </ScrollView>
+    <CelebrationPop moment={moment} onDone={clear} />
     </BoxCtx.Provider>
     </GamesCtx.Provider>
   );

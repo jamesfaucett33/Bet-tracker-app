@@ -154,11 +154,17 @@ export interface FantasyTeam {
   losses: number;
   ties: number;
   pointsFor: number;
+  pointsAgainst: number;
+  divisionId: number;
+  /** "W3" / "L2": current streak. */
+  streak: string;
 }
 
 export interface FantasyWeek {
   leagueName: string;
   week: number;
+  /** Division id → name (empty when the league has no divisions). */
+  divisions: Record<number, string>;
   teams: Record<number, FantasyTeam>;
   matchups: { id: number; home: FantasySide; away: FantasySide }[];
 }
@@ -226,13 +232,18 @@ export function parseFantasy(league: any, box: any): FantasyWeek {
       losses: o.losses ?? 0,
       ties: o.ties ?? 0,
       pointsFor: o.pointsFor ?? 0,
+      pointsAgainst: o.pointsAgainst ?? 0,
+      divisionId: t.divisionId ?? 0,
+      streak: o.streakLength ? `${o.streakType === 'WIN' ? 'W' : o.streakType === 'LOSS' ? 'L' : 'T'}${o.streakLength}` : '',
     };
   }
   const matchups = (box.schedule || [])
     .filter((m: any) => m.matchupPeriodId === mp)
     .map((m: any) => ({ id: m.id, home: sideOf(m.home, week)!, away: sideOf(m.away, week)! }))
     .filter((m: any) => m.home && m.away);
-  return { leagueName: league.settings?.name || 'Fantasy League', week, teams, matchups };
+  const divisions: Record<number, string> = {};
+  for (const d of league.settings?.scheduleSettings?.divisions ?? []) divisions[d.id] = d.name || `Division ${d.id + 1}`;
+  return { leagueName: league.settings?.name || 'Fantasy League', week, divisions, teams, matchups };
 }
 
 async function espnGet(url: string, filter?: string): Promise<any> {
@@ -369,4 +380,29 @@ export function statLine(groups: Record<string, Record<string, string>> | undefi
   // A receiver with nothing to show crowds out a QB's or back's real line.
   const shown = parts.length > 1 ? parts.filter((x) => x !== '0-0 rec' && x !== '0-0 rush') : parts;
   return shown.filter(Boolean).join(' · ');
+}
+
+/**
+ * Power ranking score: mostly how many points a team scores (the best sign of
+ * a strong roster), plus its record and this week's projection.
+ */
+export function powerScores(w: FantasyWeek): Record<number, number> {
+  const teams = Object.values(w.teams);
+  const games = (t: FantasyTeam) => Math.max(1, t.wins + t.losses + t.ties);
+  const ppg = teams.map((t) => t.pointsFor / games(t));
+  const lo = Math.min(...ppg);
+  const hi = Math.max(...ppg);
+  const proj: Record<number, number> = {};
+  for (const m of w.matchups) for (const s of [m.home, m.away]) proj[s.teamId] = s.proj ?? s.pts;
+  const pv = Object.values(proj);
+  const plo = pv.length ? Math.min(...pv) : 0;
+  const phi = pv.length ? Math.max(...pv) : 0;
+  const out: Record<number, number> = {};
+  teams.forEach((t, i) => {
+    const scoring = hi > lo ? (ppg[i] - lo) / (hi - lo) : 0.5;
+    const record = (t.wins + t.ties / 2) / games(t);
+    const now = proj[t.id] !== undefined && phi > plo ? (proj[t.id] - plo) / (phi - plo) : 0.5;
+    out[t.id] = Math.round((scoring * 0.55 + record * 0.35 + now * 0.1) * 1000) / 10;
+  });
+  return out;
 }
