@@ -319,6 +319,8 @@ export interface NflGame {
   detail: string;
   /** Kickoff (ms). */
   start: number;
+  away: { abbr: string; score: number };
+  home: { abbr: string; score: number };
 }
 
 const ABBR_FIX: Record<string, string> = { WAS: 'WSH', JAC: 'JAX', LA: 'LAR', OAK: 'LV', SD: 'LAC', ARZ: 'ARI' };
@@ -338,7 +340,13 @@ export async function fetchNflWeek(): Promise<Record<string, NflGame>> {
       state,
       detail: state === 'post' ? 'Final' : String(st.shortDetail ?? st.detail ?? ''),
       start: Date.parse(comp?.date ?? ev.date ?? '') || 0,
+      away: { abbr: '', score: 0 },
+      home: { abbr: '', score: 0 },
     };
+    for (const c of comp?.competitors ?? []) {
+      const a = String(c.team?.abbreviation ?? '').toUpperCase();
+      game[c.homeAway === 'home' ? 'home' : 'away'] = { abbr: ABBR_FIX[a] ?? a, score: Number(c.score) || 0 };
+    }
     for (const c of comp?.competitors ?? []) {
       const a = String(c.team?.abbreviation ?? '').toUpperCase();
       if (a) out[ABBR_FIX[a] ?? a] = game;
@@ -405,4 +413,14 @@ export function powerScores(w: FantasyWeek): Record<number, number> {
     out[t.id] = Math.round((scoring * 0.55 + record * 0.35 + now * 0.1) * 1000) / 10;
   });
   return out;
+}
+
+/** Latest NFL headlines from ESPN (breaking news, injuries, recaps). */
+export async function fetchNflNews(): Promise<string[]> {
+  const res = await fetch('https://site.api.espn.com/apis/site/v2/sports/football/nfl/news?limit=15');
+  if (!res.ok) return [];
+  const data = await res.json();
+  return (data.articles ?? [])
+    .filter((a: any) => a.headline && a.type !== 'Media')
+    .map((a: any) => String(a.headline));
 }

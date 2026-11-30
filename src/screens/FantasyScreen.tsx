@@ -10,6 +10,7 @@ import {
   FantasySide,
   FantasyWeek,
   fetchNflWeek,
+  fetchNflNews,
   gameLabel,
   statLine,
   NflGame,
@@ -86,6 +87,14 @@ export function FantasyScreen() {
   const [pickingTeam, setPickingTeam] = useState(false);
   const [games, setGames] = useState<Record<string, NflGame>>({});
   const [boxes, setBoxes] = useState<Record<string, LiveGame>>({});
+  const [news, setNews] = useState<string[]>([]);
+  // Headlines for the ticker, every 10 minutes.
+  useEffect(() => {
+    const get = () => fetchNflNews().then(setNews).catch(() => {});
+    get();
+    const t = setInterval(get, 10 * 60_000);
+    return () => clearInterval(t);
+  }, []);
   // Connected on another device? Pick it up from the account.
   const [checkingAccount, setCheckingAccount] = useState(!cfg);
   useEffect(() => {
@@ -221,7 +230,7 @@ export function FantasyScreen() {
         </Pressable>
       </View>
       {error ? <Text style={styles.stale}>⚠️ {error.message} Showing the last scores.</Text> : null}
-      <FantasyTicker items={tickerItems(week, cfg.teamId, games)} />
+      <FantasyTicker items={tickerItems(week, cfg.teamId, games, boxes, news)} />
 
       {mine ? (
         <MatchupCard

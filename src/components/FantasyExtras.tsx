@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
-import { FantasyPlayer, FantasyTeam, FantasyWeek, NflGame, powerScores } from '../fantasy';
+import { FantasyPlayer, FantasyTeam, FantasyWeek, NflGame, powerScores, statLine } from '../fantasy';
+import type { LiveGame } from '../live';
 import { colors, radius, space } from '../theme';
 import { Card, Segmented } from './ui';
 
@@ -56,41 +57,102 @@ export function FantasyTicker({ items }: { items: string[] }) {
   );
 }
 
-/** What the ticker says. */
+const nameKey = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/\b(jr|sr|ii|iii|iv)\b\.?/g, '')
+    .replace(/[^a-z0-9 ]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/**
+ * What the ticker says, mixed so news, fantasy and games alternate: your
+ * matchup, close fantasy matchups, big games (100-yard / 300-yard / multi-TD
+ * days, with who owns the player), close NFL games late, the week's injuries
+ * on rostered players, leaders and busts, and ESPN's breaking news.
+ */
 export function tickerItems(
   week: FantasyWeek,
   myTeamId: number | undefined,
   games: Record<string, NflGame>,
+  boxes: Record<string, LiveGame> = {},
+  news: string[] = [],
 ): string[] {
-  const all = startersWithOwner(week);
   const team = (id: number) => week.teams[id]?.name ?? 'Team';
-  const items: string[] = [];
+  const all = startersWithOwner(week);
+  const owner = new Map<string, number>();
+  for (const m of week.matchups)
+    for (const sd of [m.home, m.away]) for (const p of [...sd.starters, ...sd.bench]) owner.set(nameKey(p.name), sd.teamId);
+  const yetToPlay = (sd: { starters: FantasyPlayer[] }) =>
+    sd.starters.filter((p) => games[p.team] && games[p.team].state !== 'post').length;
+
+  const fantasy: string[] = [];
   const mine = week.matchups.find((m) => m.home.teamId === myTeamId || m.away.teamId === myTeamId);
   if (mine) {
     const us = mine.home.teamId === myTeamId ? mine.home : mine.away;
     const them = us === mine.home ? mine.away : mine.home;
     const d = us.pts - them.pts;
-    items.push(
+    fantasy.push(
       `${d >= 0 ? '🟢' : '🔴'} ${team(us.teamId)} ${pts1(us.pts)} – ${pts1(them.pts)} ${team(them.teamId)}${
         Math.abs(d) < 0.05 ? ' · TIED' : d > 0 ? ` · up ${pts1(d)}` : ` · down ${pts1(-d)}`
       }`,
     );
   }
-  const top = [...all].sort((a, b) => b.p.pts - a.p.pts).slice(0, 3);
-  for (const { p, teamId } of top) items.push(`🔥 ${short(p)} ${pts1(p.pts)} pts (${team(teamId)})`);
-  for (const { p, teamId } of busts(week, games).slice(0, 2))
-    items.push(`🥶 ${short(p)} ${pts1(p.pts)} pts on ${pts1(p.proj)} projected (${team(teamId)})`);
-  for (const { p, teamId } of all.filter((x) => INJ[x.p.inj]).slice(0, 6))
-    items.push(`🚑 ${short(p)} ${INJ[p.inj]} (${team(teamId)})`);
-  const close = week.matchups
-    .filter((m) => m !== mine)
-    .map((m) => ({ m, d: Math.abs(m.home.pts - m.away.pts) }))
-    .sort((a, b) => a.d - b.d)[0];
-  if (close && close.d < 10)
-    items.push(
-      `😬 Nail-biter: ${team(close.m.away.teamId)} ${pts1(close.m.away.pts)} – ${pts1(close.m.home.pts)} ${team(close.m.home.teamId)}`,
-    );
-  return items;
+  // Close matchups anywhere in the league, with players still to play.
+  for (const m of week.matchups) {
+    const d = Math.abs(m.home.pts - m.away.pts);
+    const left = yetToPlay(m.home) + yetToPlay(m.away);
+    if (d < 12 && (left > 0 || !Object.keys(games).length))
+      fantasy.push(
+        `😬 CLOSE: ${team(m.away.teamId)} ${pts1(m.away.pts)} – ${pts1(m.home.pts)} ${team(m.home.teamId)}${left ? ` · ${left} still to play` : ''}`,
+      );
+  }
+  for (const { p, teamId } of [...all].sort((a, b) => b.p.pts - a.p.pts).slice(0, 3))
+    fantasy.push(`🔥 ${short(p)} ${pts1(p.pts)} pts (${team(teamId)})`);
+  for (const { p, teamId } of busts(week, games).slice(0, 3))
+    fantasy.push(`🥶 BUST: ${short(p)} ${pts1(p.pts)} on ${pts1(p.proj)} projected (${team(teamId)})`);
+
+  // Big games from the box scores.
+  const big: string[] = [];
+  for (const box of Object.values(boxes)) {
+    for (const [key, groups] of box.players) {
+      const n = (g: string, k: string) => Number(String(groups[g]?.[k] ?? '0').split('/')[0]) || 0;
+      const tds = n('passing', 'TD') + n('rushing', 'TD') + n('receiving', 'TD');
+      const hot = n('passing', 'YDS') >= 300 || n('rushing', 'YDS') >= 100 || n('receiving', 'YDS') >= 100 || n('rushing', 'TD') + n('receiving', 'TD') >= 2 || n('passing', 'TD') >= 4;
+      if (!hot) continue;
+      const name = box.playerNames.get(key) ?? key;
+      const own = owner.get(nameKey(name));
+      big.push(`💥 BIG GAME: ${name} ${statLine(groups)}${own !== undefined ? ` (${team(own)})` : tds ? ' (free agent!)' : ''}`);
+    }
+  }
+
+  // Close NFL games late.
+  const nfl: string[] = [];
+  const seen = new Set<NflGame>();
+  for (const g of Object.values(games)) {
+    if (seen.has(g)) continue;
+    seen.add(g);
+    if (g.state === 'in' && /Q4|4th|OT/i.test(g.detail) && Math.abs(g.away.score - g.home.score) <= 8)
+      nfl.push(`🏈 CLOSE GAME: ${g.away.abbr} ${g.away.score} – ${g.home.abbr} ${g.home.score} · ${g.detail.replace(/\s*-\s*/, ' ')}`);
+  }
+
+  // The week's injuries on anyone rostered.
+  const hurt: string[] = [];
+  for (const m of week.matchups)
+    for (const sd of [m.home, m.away])
+      for (const p of [...sd.starters, ...sd.bench])
+        if (INJ[p.inj]) hurt.push(`🚑 ${short(p)} (${p.team}) ${INJ[p.inj]} · ${team(sd.teamId)}`);
+
+  const newsItems = news.slice(0, 8).map((h) => `📰 ${h}`);
+  // Deal them out in turn so every kind keeps showing up.
+  // Keep one lap of the ticker to a few minutes: most important first in each kind.
+  big.sort((a, b) => Number(b.includes(') ') && !b.includes('free agent')) - Number(a.includes(') ') && !a.includes('free agent')));
+  const lists = [fantasy.slice(0, 10), big.slice(0, 8), newsItems, hurt.slice(0, 10), nfl.slice(0, 4)];
+  const out: string[] = [];
+  for (let i = 0; lists.some((l) => i < l.length); i++) for (const l of lists) if (l[i]) out.push(l[i]);
+  return out;
 }
 
 // ---------- leaders & busts ----------
@@ -127,7 +189,7 @@ export function LeadersBusts({
           onChange={setTab}
           options={[
             { value: 'leaders', label: '🔥 Leaders' },
-            { value: 'busts', label: '🥶 Busts' },
+            { value: 'busts', label: '🥶 Biggest Busts' },
           ]}
         />
       </View>
