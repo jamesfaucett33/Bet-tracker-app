@@ -43,7 +43,7 @@ It runs today as a **website people add to their iPhone home screen**: https://j
 | **Profile** | Account, plan and uploads left, invite friends, notification choices, team color themes, bankroll and units, sportsbook list, backup / import, Vegas-trip totals, delete data. |
 
 ### Adding bets
-- **Photo upload:** up to 25 photos at once, read 3 at a time, with a jokes screen while it reads. Reading uses the cheapest Claude model first and only steps up to stronger models when needed; if all fail, it asks for a retake and doesn't charge the upload.
+- **Photo upload:** up to 10 photos at once, read 3 at a time, with a jokes screen while it reads. Reading uses the cheapest Claude model first and only steps up to stronger models when needed; if all fail, it asks for a retake and doesn't charge the upload.
 - **Before you submit, every ticket is checked:**
   - the slip's numbers have to add up (catches misread digits),
   - player names are matched to ESPN rosters and misspellings fixed,

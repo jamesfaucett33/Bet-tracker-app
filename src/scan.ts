@@ -94,7 +94,7 @@ export function looksLikeScreenshot(asset: ImagePicker.ImagePickerAsset, source:
  * like) and returns each photo as a JPEG (base64), marked when it's a screenshot.
  */
 /** Most photos read in one upload. */
-export const MAX_PHOTOS = 25;
+export const MAX_PHOTOS = 10;
 
 /**
  * Photos picked for reading (at most MAX_PHOTOS; Safari ignores the picker's
