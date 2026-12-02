@@ -39,7 +39,7 @@ It runs today as a **website people add to their iPhone home screen**: https://j
 | **Upcoming** | Tickets whose games haven't started, with kickoff times. |
 | **Live** | Tickets in progress: every leg with the player's live stats, colored dots per leg, game scores. |
 | **Past** | Finished tickets by game day. Search that understands how people search ("3 leg sgp", "chiefs ml", a player, a ticket number); a Won / Lost / Push bar; a Filters panel (result, date range, sport, book, bet type, legs). A "Needs your call" list for tickets the app couldn't grade itself. |
-| **Fantasy** | Your ESPN fantasy matchup live (scores, projections, win chance, both lineups with each player's game clock and stat line), every other matchup (tap to open), standings by Power / Division / Overall, Leaders and Biggest Busts, a scrolling ticker (injuries, big games, close matchups, NFL headlines), and confetti when your players score. |
+| **Fantasy** | Your ESPN fantasy matchup live (scores, projections, win chance, both lineups with each player's game clock and stat line), **◀ ▶ week arrows** to see past weeks (final scores and lineups) and upcoming matchups, every other matchup (tap to open), standings by Power / Division / Overall, Leaders and Biggest Busts, a scrolling ticker (injuries, big games, close matchups, NFL headlines), and confetti when your players score. |
 | **Profile** | Account, plan and uploads left, invite friends, notification choices, team color themes, bankroll and units, sportsbook list, backup / import, Vegas-trip totals, delete data. |
 
 ### Adding bets
@@ -148,20 +148,21 @@ The step-by-step Mac guide for submitting is in `docs/APP_STORE_SUBMISSION.md`.
 
 **Now (no logins needed unless noted)**
 1. **Confirm the cheaper reader is live:** upload a few slips, then check the `scan_costs` table in Supabase — the model column should mostly say Haiku. *(James, 5 minutes)*
-2. **Connect James's private fantasy league** (Fantasy → league ID → "My league is private" → `espn_s2` + `SWID` from Game Day HQ's `config.json`). Team: Cosmic Wolf. *(James, 2 minutes)*
-3. **Fix the web-only settings** so they save on a phone too.
-4. **Remove the leftovers** (old text reader and its 11 MB of files, the own-key path, unused packages).
-5. **Save the grading tests into the project.**
-6. **Fewer "needs your call" tickets:** read each leg's printed game date, better game and player matching, grade halves / quarters / first TD, hide the brief flash (full list in `docs/TODO.md`).
+2. **Redeploy `espn-fantasy`** in Supabase (paste the latest code) so private leagues can browse other weeks. *(James, 2 minutes)*
+3. **Connect James's private fantasy league** (Fantasy → league ID → "My league is private" → `espn_s2` + `SWID` from Game Day HQ's `config.json`). Team: Cosmic Wolf. *(James, 2 minutes)*
+4. **Fix the web-only settings** so they save on a phone too.
+5. **Remove the leftovers** (old text reader and its 11 MB of files, the own-key path, unused packages).
+6. **Save the grading tests into the project.**
+7. **Fewer "needs your call" tickets:** read each leg's printed game date, better game and player matching, grade halves / quarters / first TD, hide the brief flash (full list in `docs/TODO.md`).
 
 **Before the App Store**
-7. **Email:** Forgot password, confirmation and branded emails. *(Needs the domain and email setup)*
-8. **betkeyper.com:** connect the domain and move the app there. *(James's GoDaddy / Cloudflare logins)*
-9. **App Store must-haves:** delete account, permission messages, privacy and support pages, iPad off.
-10. **First native build → TestFlight** on James's iPhone; fix whatever shows up. Add **Sign in with ESPN** here, since it only works in the real app. *(Mac + Apple Developer account)*
-11. **Real payments:** RevenueCat + App Store products; end the beta's free uploads.
-12. **Push notifications:** build the sender so "CASHED!" reaches phones when the app is closed.
-13. **Submit to the App Store.**
+8. **Email:** Forgot password, confirmation and branded emails. *(Needs the domain and email setup)*
+9. **betkeyper.com:** connect the domain and move the app there. *(James's GoDaddy / Cloudflare logins)*
+10. **App Store must-haves:** delete account, permission messages, privacy and support pages, iPad off.
+11. **First native build → TestFlight** on James's iPhone; fix whatever shows up. Add **Sign in with ESPN** here, since it only works in the real app. *(Mac + Apple Developer account)*
+12. **Real payments:** RevenueCat + App Store products; end the beta's free uploads.
+13. **Push notifications:** build the sender so "CASHED!" reaches phones when the app is closed.
+14. **Submit to the App Store.**
 
 **After launch**
 - Sign in with Google / Apple; Yahoo and Sleeper leagues; more Game Day HQ features (play-by-play alerts, 100-yard milestones); paid sports data; marketing launch.

@@ -32,6 +32,7 @@ Goal: "Needs your call" is the last resort, only after every automatic check has
 
 ## Waiting on the computer (James's logins)
 **Done Dec 2:** all Supabase SQL files run and `scan-slip` + `espn-fantasy` deployed (verified). Remaining below: domain / email.
+- [ ] **Redeploy `espn-fantasy`** (paste the latest `supabase/functions/espn-fantasy/index.ts`, Deploy) so private leagues can browse past and upcoming weeks in the Fantasy tab. Until then a private league shows this week only.
 Hand `docs/DEPLOY_SCAN_CHAIN.md` (and `docs/COMPUTER_TASKS.md`) to Claude on the computer, or connect it to a session (Claude desktop app → Settings → Claude Code → Remote Control, pick the BetKeyper folder):
 - [ ] Re-run `supabase/setup-plans.sql` and redeploy `scan-slip`: turns on the cheaper reader (Haiku → Sonnet → retake → Opus) and logging retail tickets under the casino (e.g. Spokane Tribe Casino). Then rescan 4 tickets and check `scan_costs`.
 - [ ] Domain / Cloudflare, Resend email, Supabase login URLs (COMPUTER_TASKS.md).

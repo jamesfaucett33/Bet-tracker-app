@@ -84,6 +84,9 @@ export function FantasyScreen() {
   const [error, setError] = useState<FantasyError | null>(null);
   const [loading, setLoading] = useState(false);
   const [editing, setEditing] = useState(false);
+  // Matchup week being viewed (undefined = this week).
+  const [period, setPeriod] = useState<number | undefined>(undefined);
+  const [weekNote, setWeekNote] = useState('');
   const [pickingTeam, setPickingTeam] = useState(false);
   const [games, setGames] = useState<Record<string, NflGame>>({});
   const [boxes, setBoxes] = useState<Record<string, LiveGame>>({});
@@ -111,11 +114,18 @@ export function FantasyScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const load = useCallback(async (c: FantasyConfig) => {
+  const load = useCallback(async (c: FantasyConfig, period?: number) => {
     setLoading(true);
     try {
-      const [w, g] = await Promise.all([fetchFantasyWeek(c), fetchNflWeek().catch(() => null)]);
+      const w = await fetchFantasyWeek(c, period);
+      // Another week's NFL games for past / future weeks; this week's otherwise.
+      const g = await fetchNflWeek(w.period === w.currentPeriod ? undefined : w.week).catch(() => null);
       setWeek(w);
+      setWeekNote(
+        period !== undefined && w.period !== period
+          ? 'Other weeks of a private league need the latest espn-fantasy server update. Showing this week.'
+          : '',
+      );
       if (g) {
         setGames(g);
         loadBoxes(w, g).then(setBoxes).catch(() => {});
@@ -131,10 +141,12 @@ export function FantasyScreen() {
   // Refresh every minute while the tab is open (scores move during games).
   useEffect(() => {
     if (!cfg || editing) return;
-    load(cfg);
+    load(cfg, period);
+    // Only this week changes; past weeks are final.
+    if (period !== undefined) return;
     const t = setInterval(() => load(cfg), 60_000);
     return () => clearInterval(t);
-  }, [cfg, editing, load]);
+  }, [cfg, editing, load, period]);
 
   // Players on open bets (for the 🎟️ marker).
   const betPlayers = useMemo(() => {
@@ -146,7 +158,9 @@ export function FantasyScreen() {
     return s;
   }, [bets]);
 
-  const { moment, clear } = useCelebrations(week, cfg?.teamId);
+  const isNow = !!week && week.period === week.currentPeriod;
+  // Celebrate this week only, never while browsing other weeks.
+  const { moment, clear } = useCelebrations(isNow ? week : null, cfg?.teamId);
 
   if (!cfg && checkingAccount)
     return (
@@ -217,7 +231,9 @@ export function FantasyScreen() {
           <Text style={styles.league} numberOfLines={1}>
             🏈 {week.leagueName}
           </Text>
-          <Text style={styles.weekText}>Week {week.week} · ESPN</Text>
+          <Text style={styles.weekText}>
+            {isNow ? 'This week' : week.isPast ? 'Final' : 'Coming up'} · ESPN
+          </Text>
           <Pressable onPress={() => setPickingTeam(true)} accessibilityRole="button" hitSlop={8}>
             <Text style={styles.youText}>
               You: <Text style={{ color: colors.text }}>{week.teams[cfg.teamId]?.name}</Text>
@@ -230,7 +246,38 @@ export function FantasyScreen() {
         </Pressable>
       </View>
       {error ? <Text style={styles.stale}>⚠️ {error.message} Showing the last scores.</Text> : null}
-      <FantasyTicker items={tickerItems(week, cfg.teamId, games, boxes, news)} />
+      <View style={styles.weekNav}>
+        <Pressable
+          onPress={() => setPeriod(Math.max(1, week.period - 1))}
+          disabled={week.period <= 1 || loading}
+          accessibilityRole="button"
+          accessibilityLabel="Previous week"
+          hitSlop={10}
+          style={[styles.weekArrow, week.period <= 1 && { opacity: 0.3 }]}
+        >
+          <Text style={styles.weekArrowText}>◀</Text>
+        </Pressable>
+        <View style={{ alignItems: 'center', flex: 1 }}>
+          <Text style={styles.weekBig}>Week {week.period}</Text>
+          {!isNow ? (
+            <Pressable onPress={() => setPeriod(undefined)} accessibilityRole="button" hitSlop={8}>
+              <Text style={styles.link}>Back to this week</Text>
+            </Pressable>
+          ) : null}
+        </View>
+        <Pressable
+          onPress={() => setPeriod(Math.min(week.lastPeriod, week.period + 1))}
+          disabled={week.period >= week.lastPeriod || loading}
+          accessibilityRole="button"
+          accessibilityLabel="Next week"
+          hitSlop={10}
+          style={[styles.weekArrow, week.period >= week.lastPeriod && { opacity: 0.3 }]}
+        >
+          <Text style={styles.weekArrowText}>▶</Text>
+        </Pressable>
+      </View>
+      {weekNote ? <Text style={styles.stale}>{weekNote}</Text> : null}
+      {isNow ? <FantasyTicker items={tickerItems(week, cfg.teamId, games, boxes, news)} /> : null}
 
       {mine ? (
         <MatchupCard
@@ -243,7 +290,9 @@ export function FantasyScreen() {
         />
       ) : (
         <Card>
-          <Text style={styles.errText}>No matchup for your team this week (bye week or playoffs).</Text>
+          <Text style={styles.errText}>
+            No matchup for your team {isNow ? 'this week' : `in week ${week.period}`} (bye week or out of the playoffs).
+          </Text>
         </Card>
       )}
 
@@ -283,6 +332,7 @@ function MatchupCard({
   // Tap the score to show or hide the lineups.
   const [open, setOpen] = useState(startOpen);
   const p = winChance(us, them);
+  const phase: 'past' | 'now' | 'future' = week.isPast ? 'past' : week.isFuture ? 'future' : 'now';
   const me = week.teams[us.teamId];
   const opp = week.teams[them.teamId];
   const rows = Math.max(us.starters.length, them.starters.length);
@@ -296,22 +346,32 @@ function MatchupCard({
         accessibilityLabel={open ? 'Hide lineups' : 'Show lineups'}
       >
       <View style={styles.score}>
-        <Side name={me?.name} rec={me} side={us} lead={us.pts >= them.pts} />
+        <Side name={me?.name} rec={me} side={us} lead={us.pts >= them.pts} phase={phase} />
         <Text style={styles.vs}>VS</Text>
-        <Side name={opp?.name} rec={opp} side={them} lead={them.pts > us.pts} right />
+        <Side name={opp?.name} rec={opp} side={them} lead={them.pts > us.pts} right phase={phase} />
       </View>
-      <View style={styles.wp}>
-        <Text style={styles.wpText}>WIN {Math.round(p * 100)}%</Text>
-        <View style={styles.wpBar}>
-          <View style={[styles.wpFill, { width: `${Math.max(2, p * 100)}%` }]} />
+      {phase === 'future' ? null : week.isPast ? (
+        <Text style={[styles.finalText, { color: us.pts > them.pts ? colors.accent : us.pts < them.pts ? colors.loss : colors.textDim }]}>
+          FINAL · {us.pts === them.pts ? 'Tie' : `${(us.pts > them.pts ? me : opp)?.name ?? 'Team'} won by ${pts1(Math.abs(us.pts - them.pts))}`}
+        </Text>
+      ) : (
+        <View style={styles.wp}>
+          <Text style={styles.wpText}>WIN {Math.round(p * 100)}%</Text>
+          <View style={styles.wpBar}>
+            <View style={[styles.wpFill, { width: `${Math.max(2, p * 100)}%` }]} />
+          </View>
+          <Text style={styles.wpText}>{Math.round((1 - p) * 100)}%</Text>
         </View>
-        <Text style={styles.wpText}>{Math.round((1 - p) * 100)}%</Text>
-      </View>
+      )}
       <Text style={styles.toggle}>
-        {open ? 'Hide lineups ▴' : `Show lineups ▾${[...us.starters, ...us.bench, ...them.starters, ...them.bench].some(onBet) ? '  🎟️' : ''}`}
+        {rows === 0
+          ? 'Lineups show here once they\'re set'
+          : open
+            ? 'Hide lineups ▴'
+            : `Show lineups ▾${[...us.starters, ...us.bench, ...them.starters, ...them.bench].some(onBet) ? '  🎟️' : ''}`}
       </Text>
       </Pressable>
-      {open ? (
+      {open && rows > 0 ? (
       <>
       {Array.from({ length: rows }, (_, i) => {
         const a = us.starters[i];
@@ -352,12 +412,14 @@ function Side({
   side,
   lead,
   right,
+  phase = 'now',
 }: {
   name?: string;
   rec?: { wins: number; losses: number; ties: number };
   side: FantasySide;
   lead: boolean;
   right?: boolean;
+  phase?: 'past' | 'now' | 'future';
 }) {
   return (
     <View style={{ flex: 1, alignItems: right ? 'flex-end' : 'flex-start' }}>
@@ -370,9 +432,17 @@ function Side({
           {rec.ties ? `-${rec.ties}` : ''}
         </Text>
       ) : null}
-      <Text style={[styles.bigPts, lead && { color: colors.accent }]}>{pts(side.pts)}</Text>
-      <Text style={styles.proj}>proj {pts1(side.proj)}</Text>
-      <PlayCounts side={side} />
+      {phase === 'future' ? (
+        side.proj ? <Text style={styles.proj}>proj {pts1(side.proj)}</Text> : null
+      ) : (
+        <Text style={[styles.bigPts, lead && { color: colors.accent }]}>{pts(side.pts)}</Text>
+      )}
+      {phase === 'now' ? (
+        <>
+          <Text style={styles.proj}>proj {pts1(side.proj)}</Text>
+          <PlayCounts side={side} />
+        </>
+      ) : null}
     </View>
   );
 }
@@ -623,6 +693,20 @@ const styles = StyleSheet.create({
     padding: space.md,
     marginBottom: space.sm,
   },
+  finalText: { fontSize: 14, fontWeight: '900', textAlign: 'center', paddingBottom: space.sm },
+  weekNav: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingVertical: 6,
+    paddingHorizontal: space.sm,
+  },
+  weekArrow: { width: 44, height: 36, alignItems: 'center', justifyContent: 'center' },
+  weekArrowText: { color: colors.accent, fontSize: 20, fontWeight: '900' },
+  weekBig: { color: colors.text, fontSize: 18, fontWeight: '900' },
   youText: { color: colors.textDim, fontSize: 14, fontWeight: '700', marginTop: 4 },
   counts: { color: colors.textDim, fontSize: 11, fontWeight: '700', marginTop: 2 },
   statLine: { color: colors.sky, fontSize: 11, fontWeight: '700' },

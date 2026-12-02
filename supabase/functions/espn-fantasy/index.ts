@@ -52,7 +52,7 @@ Deno.serve(async (req) => {
   const { data: userData } = await db.auth.getUser(authHeader.replace(/^Bearer\s+/i, ''));
   if (!userData?.user) return json({ error: 'auth', status: 401 }, 401);
 
-  let body: { leagueId?: string; season?: number; espnS2?: string; swid?: string };
+  let body: { leagueId?: string; season?: number; espnS2?: string; swid?: string; period?: number };
   try {
     body = await req.json();
   } catch {
@@ -69,8 +69,13 @@ Deno.serve(async (req) => {
 
   const league = await espn(`${base}?view=mSettings&view=mTeam&view=mStatus`, cookie);
   if (!league.body) return json({ error: 'espn', status: league.status }, 200);
-  const week = league.body.scoringPeriodId;
-  const mp = league.body.status?.currentMatchupPeriod || week;
+  // Which matchup week: this week, or a past / future one the app asked for.
+  const current = league.body.status?.currentMatchupPeriod || league.body.scoringPeriodId;
+  const mp = Number.isInteger(body.period) && body.period! > 0 && body.period! < 30 ? body.period! : current;
+  const weeksOf = league.body.settings?.scheduleSettings?.matchupPeriods?.[String(mp)];
+  const weeks: number[] = Array.isArray(weeksOf) && weeksOf.length ? weeksOf : [mp];
+  const week =
+    mp === current ? league.body.scoringPeriodId : mp < current ? weeks[weeks.length - 1] : weeks[0];
   const filter = JSON.stringify({ schedule: { filterMatchupPeriodIds: { value: [mp] } } });
   const box = await espn(
     `${base}?view=mMatchupScore&view=mBoxscore&view=mScoreboard&scoringPeriodId=${week}`,

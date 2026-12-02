@@ -162,7 +162,17 @@ export interface FantasyTeam {
 
 export interface FantasyWeek {
   leagueName: string;
+  /** The NFL week (scoring period) these stats are for. */
   week: number;
+  /** The fantasy matchup week shown. */
+  period: number;
+  /** This week in the league (the live one). */
+  currentPeriod: number;
+  /** Last matchup week of the season (regular season + playoffs). */
+  lastPeriod: number;
+  /** Matchup weeks are over (final) / not started yet. */
+  isPast: boolean;
+  isFuture: boolean;
   /** Division id → name (empty when the league has no divisions). */
   divisions: Record<number, string>;
   teams: Record<number, FantasyTeam>;
@@ -209,7 +219,7 @@ function sideOf(x: any, week: number): FantasySide | null {
   const num = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : null);
   return {
     teamId: x.teamId,
-    pts: num(x.totalPointsLive) ?? starters.reduce((t, p) => t + p.pts, 0),
+    pts: num(x.totalPointsLive) ?? num(x.totalPoints) ?? starters.reduce((t, p) => t + p.pts, 0),
     proj: num(x.totalProjectedPointsLive) ?? num(x.totalProjectedPoints),
     win: num(x.winProbability),
     starters,
@@ -218,9 +228,27 @@ function sideOf(x: any, week: number): FantasySide | null {
 }
 
 /** Turns ESPN's two responses into the week's matchups. */
-export function parseFantasy(league: any, box: any): FantasyWeek {
-  const week = league.scoringPeriodId;
-  const mp = league.status?.currentMatchupPeriod || week;
+/** Matchup week -> the NFL weeks (scoring periods) it covers. */
+function periodWeeks(league: any, mp: number): number[] {
+  const map = league.settings?.scheduleSettings?.matchupPeriods ?? {};
+  const w = map[String(mp)];
+  return Array.isArray(w) && w.length ? w.map(Number) : [mp];
+}
+
+export function parseFantasy(league: any, box: any, period?: number): FantasyWeek {
+  const currentPeriod = league.status?.currentMatchupPeriod || league.scoringPeriodId;
+  const mp = period ?? currentPeriod;
+  const weeks = periodWeeks(league, mp);
+  // Stats for the current week come from today's scoring period; past and
+  // future weeks use the last / first NFL week of that matchup.
+  const week =
+    mp === currentPeriod ? league.scoringPeriodId : mp < currentPeriod ? weeks[weeks.length - 1] : weeks[0];
+  const map = league.settings?.scheduleSettings?.matchupPeriods ?? {};
+  const lastPeriod = Math.max(
+    currentPeriod,
+    ...Object.keys(map).map(Number).filter((n) => !isNaN(n)),
+    league.settings?.scheduleSettings?.matchupPeriodCount ?? 0,
+  );
   const teams: Record<number, FantasyTeam> = {};
   for (const t of league.teams || []) {
     const o = t.record?.overall ?? {};
@@ -243,7 +271,18 @@ export function parseFantasy(league: any, box: any): FantasyWeek {
     .filter((m: any) => m.home && m.away);
   const divisions: Record<number, string> = {};
   for (const d of league.settings?.scheduleSettings?.divisions ?? []) divisions[d.id] = d.name || `Division ${d.id + 1}`;
-  return { leagueName: league.settings?.name || 'Fantasy League', week, divisions, teams, matchups };
+  return {
+    leagueName: league.settings?.name || 'Fantasy League',
+    week,
+    period: mp,
+    currentPeriod,
+    lastPeriod,
+    isPast: mp < currentPeriod,
+    isFuture: mp > currentPeriod,
+    divisions,
+    teams,
+    matchups,
+  };
 }
 
 async function espnGet(url: string, filter?: string): Promise<any> {
@@ -260,11 +299,11 @@ async function espnGet(url: string, filter?: string): Promise<any> {
 }
 
 /** Private league: through BetKeyper's relay, with this device's ESPN cookies. */
-async function viaRelay(c: FantasyConfig): Promise<{ league: any; box: any }> {
+async function viaRelay(c: FantasyConfig, period?: number): Promise<{ league: any; box: any }> {
   const sb = getCloudClient();
   if (!sb) throw new FantasyError('Sign in to BetKeyper to follow a private league.', 'relay');
   const { data, error } = await sb.functions.invoke('espn-fantasy', {
-    body: { leagueId: c.leagueId, season: c.season, espnS2: c.espnS2, swid: c.swid },
+    body: { leagueId: c.leagueId, season: c.season, espnS2: c.espnS2, swid: c.swid, period },
   });
   if (error || !data?.league) {
     const status = (data as any)?.status;
@@ -280,20 +319,29 @@ async function viaRelay(c: FantasyConfig): Promise<{ league: any; box: any }> {
 }
 
 /** This week in the league: scores, projections, win chances, every lineup. */
-export async function fetchFantasyWeek(c: FantasyConfig): Promise<FantasyWeek> {
+/**
+ * One matchup week in the league (default: this week): scores, projections,
+ * win chances, every lineup. Past weeks come back final; future weeks show
+ * who plays whom.
+ */
+export async function fetchFantasyWeek(c: FantasyConfig, period?: number): Promise<FantasyWeek> {
   if (c.espnS2 && c.swid) {
-    const { league, box } = await viaRelay(c);
-    return parseFantasy(league, box);
+    const { league, box } = await viaRelay(c, period);
+    // A relay that predates week browsing always answers with this week.
+    const got = box?.schedule?.[0]?.matchupPeriodId;
+    return parseFantasy(league, box, period !== undefined && got === period ? period : undefined);
   }
   const base = `${BASE}/${c.season}/segments/0/leagues/${encodeURIComponent(c.leagueId)}`;
   const league = await espnGet(`${base}?view=mSettings&view=mTeam&view=mStatus`);
-  const week = league.scoringPeriodId;
-  const mp = league.status?.currentMatchupPeriod || week;
+  const current = league.status?.currentMatchupPeriod || league.scoringPeriodId;
+  const mp = period ?? current;
+  const weeks = periodWeeks(league, mp);
+  const week = mp === current ? league.scoringPeriodId : mp < current ? weeks[weeks.length - 1] : weeks[0];
   const box = await espnGet(
     `${base}?view=mMatchupScore&view=mBoxscore&view=mScoreboard&scoringPeriodId=${week}`,
     JSON.stringify({ schedule: { filterMatchupPeriodIds: { value: [mp] } } }),
   );
-  return parseFantasy(league, box);
+  return parseFantasy(league, box, mp);
 }
 
 /** Win chance for one side: ESPN's own number when given, else from projections. */
@@ -326,8 +374,10 @@ export interface NflGame {
 const ABBR_FIX: Record<string, string> = { WAS: 'WSH', JAC: 'JAX', LA: 'LAR', OAK: 'LV', SD: 'LAC', ARZ: 'ARI' };
 
 /** This week's NFL games by team abbreviation ("KC" → its game). Teams on a bye are missing. */
-export async function fetchNflWeek(): Promise<Record<string, NflGame>> {
-  const res = await fetch('https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard');
+export async function fetchNflWeek(nflWeek?: number): Promise<Record<string, NflGame>> {
+  const res = await fetch(
+    `https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard${nflWeek ? `?seasontype=2&week=${nflWeek}` : ''}`,
+  );
   if (!res.ok) return {};
   const data = await res.json();
   const out: Record<string, NflGame> = {};
