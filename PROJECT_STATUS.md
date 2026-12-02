@@ -1,192 +1,167 @@
 # BetKeyper: Project Status
 
-*Plain-English review of the whole codebase, written Dec 2, 2026. For day-to-day handoff notes see `docs/HANDOFF.md`; for the task list see `docs/TODO.md`.*
+*Plain-English review of the whole codebase, rewritten Dec 2, 2026. Day-to-day handoff notes: `docs/HANDOFF.md`. Running task list: `docs/TODO.md`.*
 
 ---
 
-## 1. What the app is
+## 1. Where things stand, in one paragraph
 
-BetKeyper is a free app for keeping track of sports bets placed at any sportsbook or casino. It never takes bets itself. People take a photo of a bet slip (or type one in), and the app:
+BetKeyper is a working, live bet tracker with a fantasy football tab. People sign up, upload photos of bet slips from any sportsbook or casino (or type bets in), and the app reads every leg, follows the games live, grades each leg from the official box score using the sportsbooks' own rules, and keeps their won / lost / net record. The server side is now fully set up: every database update has been run and every server program is deployed. What's left before the App Store is mostly **App Store requirements and turning the website into a real iPhone app**, not new features.
 
-- reads every leg of the ticket,
-- follows each game live,
-- grades every leg from the official box score when the game ends,
-- keeps a running record of wins, losses and money won or lost.
+It runs today as a **website people add to their iPhone home screen**: https://jamesfaucett33.github.io/Bet-tracker-app/. Every code change goes live there automatically within about a minute.
 
-It also has a **Fantasy** tab that follows an ESPN fantasy football league next to your bets.
-
-Today it runs as a **website that installs on the iPhone home screen** (https://jamesfaucett33.github.io/Bet-tracker-app/). It updates automatically every time new code is published. It is built with tools that can also produce a real App Store app, but that version has not been built yet.
-
-**Size:** about 16,000 lines of app code across 60 files, built over roughly 180 saved changes.
+**Size:** about 16,000 lines of app code in 60 files, built over roughly 180 saved changes.
 
 ---
 
-## 2. What it does today (by tab)
+## 2. Health check (Dec 2)
 
+| Check | Result |
+|---|---|
+| Code on GitHub vs. what's live | Identical; latest version went live successfully |
+| Code check (type errors) | None |
+| Build | Builds cleanly |
+| Ticket-wording test (75 real wordings) | 75 / 75 |
+| Real-game grading test (39 tickets, Packers–Rams) | 39 / 39 |
+| Audit of James's 40 real Caesars slips | Matches the hand-graded results (8 winners, 29 losses, 3 "First Sunday Six") |
+| Tour of every tab with real slips loaded | Every tab loads, no errors |
+| Server programs (`scan-slip`, `espn-fantasy`) | Both deployed and answering |
+| Database tables (bets, plans, uploads, costs, retakes, invites, notifications, fantasy) | All exist and are locked to their owners |
+
+---
+
+## 3. What the app does today
+
+### Tabs
 | Tab | What you see |
 |---|---|
-| **Dashboard** | Won / Lost / Net for Today, 7 days, 30 days or all time (tap any to see those tickets). What's "on the table" right now (live and upcoming), recent wins, close calls, bad beats. Fun stats (streak, win rate, biggest hit). Breakdowns by sport, bet type, sportsbook and **number of legs**. |
+| **Dashboard** | Won / Lost / Net for Today, 7 days, 30 days or all time (tap to see those tickets). Money riding right now and what it could win. Recent wins, close calls, bad beats. Streak, win rate, biggest hit, longest odds cashed. Breakdowns by sport, bet type, sportsbook and **number of legs** (tap a row for its tickets). |
 | **Upcoming** | Tickets whose games haven't started, with kickoff times. |
-| **Live** | Tickets in progress: every leg with the player's live stats, a dot for each leg (green hit, orange live, red missed), and the game score. |
-| **Past** | Finished tickets by day. Search box that understands how people search ("3 leg sgp", "chiefs ml", a player's name, a ticket number), a Won/Lost/Push bar, and a Filters panel (result, date range, sport, book, bet type, number of legs). "Needs your call" list for the few tickets the app couldn't grade. |
-| **Fantasy** | Your ESPN fantasy matchup live: scores, projections, win chance, both lineups with each player's game clock and stat line. Every other matchup (tap to open), standings sortable by power ranking / division / overall, the week's leaders and biggest busts, a scrolling ticker (injuries, big games, close matchups, NFL headlines) and confetti when your players score. |
-| **Profile** | Account, plans and upload count, invite friends, notification choices, team color themes, bankroll, sportsbook list, backup / import, Vegas-trip totals, delete data. |
+| **Live** | Tickets in progress: every leg with the player's live stats, colored dots per leg, game scores. |
+| **Past** | Finished tickets by game day. Search that understands how people search ("3 leg sgp", "chiefs ml", a player, a ticket number); a Won / Lost / Push bar; a Filters panel (result, date range, sport, book, bet type, legs). A "Needs your call" list for tickets the app couldn't grade itself. |
+| **Fantasy** | Your ESPN fantasy matchup live (scores, projections, win chance, both lineups with each player's game clock and stat line), every other matchup (tap to open), standings by Power / Division / Overall, Leaders and Biggest Busts, a scrolling ticker (injuries, big games, close matchups, NFL headlines), and confetti when your players score. |
+| **Profile** | Account, plan and uploads left, invite friends, notification choices, team color themes, bankroll and units, sportsbook list, backup / import, Vegas-trip totals, delete data. |
 
-**Adding a bet:**
-- **Upload photos.** Up to 25 photos at once, read 3 at a time with a jokes screen while you wait. Before you submit, the app:
-  - checks the slip's numbers add up,
-  - fixes misread player names using ESPN rosters,
-  - flags duplicates (with "save anyway"),
-  - grades tickets whose games are already over.
-- **Type it in by hand.**
+### Adding bets
+- **Photo upload:** up to 25 photos at once, read 3 at a time, with a jokes screen while it reads. Reading uses the cheapest Claude model first and only steps up to stronger models when needed; if all fail, it asks for a retake and doesn't charge the upload.
+- **Before you submit, every ticket is checked:**
+  - the slip's numbers have to add up (catches misread digits),
+  - player names are matched to ESPN rosters and misspellings fixed,
+  - duplicates are flagged, with a "save anyway" option,
+  - tickets for games already played are graded on the spot.
+- Retail tickets are filed under the **casino** (e.g. Spokane Tribe Casino), with the sportsbook company kept for its rules.
+- **Manual entry** for anything.
 
-**Grading:** follows the sportsbooks' published rules (`docs/GRADING_RULES.md`):
-- pushes on whole numbers,
-- overtime counts,
-- defensive and return touchdowns count,
-- a leg is void only if the player didn't play, taken from ESPN's official game-day inactive list,
-- each book's rules for same-game parlays with a void leg,
-- "First Sunday Six" and each-quarter props.
+### Grading
+Follows the sportsbooks' published rules (`docs/GRADING_RULES.md`):
+- whole-number lines push, overtime counts, defensive and return touchdowns count;
+- a leg is void only if the player didn't play, taken from ESPN's official game-day inactive list;
+- each book's own rule for same-game parlays with a void leg;
+- each-quarter props and Caesars' "First Sunday Six".
+- Edit lets you mark a whole ticket Void.
+- Results are filed under the day the game was played, no matter when they were graded.
 
-**Accounts:** an account is required. Bets sync to it, so they're safe if the phone is lost.
-
-**Sharing:** every ticket can be shared as a picture card ("CASHED!", "BAD BEAT", etc.) with an invite link. Invites give 25 free uploads to both people.
-
-**Plans:** Rookie (free), Starter $0.99, Pro $2.99, All-Pro $5.99, MVP $9.99 a month, plus a $0.99 upload pack. During beta everyone gets 50 uploads a month, and checkout is pretend: it ends with "Upgrades aren't available in beta testing mode".
+### Accounts, sharing, plans
+- An account is required; bets sync to it and are safe if a phone is lost.
+- Every ticket can be shared as a picture card ("CASHED!", "BAD BEAT", …) with an invite link. Invites give 25 free uploads to both people.
+- Plans: Rookie (free), Starter $0.99, Pro $2.99, All-Pro $5.99, MVP $9.99 a month, plus a $0.99 upload pack. **Beta:** everyone gets 50 uploads a month and checkout is pretend ("Upgrades aren't available in beta testing mode").
 
 ---
 
-## 3. How it's organized
+## 4. How it's organized
 
-Think of it as four parts:
-
-1. **The app itself** (`App.tsx` and the `src/` folder). Everything you see and tap.
-   - `src/screens/` — one file per tab or page (Dashboard, Live, Past, Fantasy, Profile, the add-bet form, plans, welcome).
-   - `src/components/` — reusable pieces (ticket cards, leg dots, share button, ticker, buttons).
-   - `src/live.tsx` — the "brain" for games: finds each ticket's game on ESPN, reads box scores, grades legs, settles tickets. The biggest and most important file.
-   - `src/markets.ts`, `src/odds.ts` — understanding ticket wording ("Josh Allen 250+ passing yards") and payout math.
-   - `src/scan.ts`, `src/cloudScan.ts`, `src/readSlip.ts` — sending photos to be read and turning the result into tickets.
-   - `src/store.tsx`, `src/sync.tsx` — saving bets on the phone and syncing them to the account.
-   - `src/fantasy.ts` — reading the ESPN fantasy league.
+1. **The app** (`App.tsx` and `src/`): everything you see and tap.
+   - `src/screens/` — one file per tab or page.
+   - `src/components/` — reusable pieces (ticket cards, leg dots, share button, fantasy ticker, buttons).
+   - `src/live.tsx` — the game "brain": finds each ticket's game on ESPN, reads box scores, grades legs, settles tickets. The biggest and most important file.
+   - `src/markets.ts`, `src/odds.ts`, `src/search.ts` — ticket wording, payout math, search.
+   - `src/scan.ts`, `src/cloudScan.ts`, `src/readSlip.ts` — photo upload and reading.
+   - `src/store.tsx`, `src/sync.tsx` — saving bets on the phone and syncing to the account.
+   - `src/fantasy.ts`, `src/screens/FantasyScreen.tsx`, `src/components/FantasyExtras.tsx` — the Fantasy tab.
    - `src/plans.ts` — plan prices and upload limits.
+2. **The server** (`supabase/`, all set up): accounts and bet storage, upload counting and costs, invites, notification choices, the fantasy-league connection, and two server programs: `scan-slip` (reads slips with Claude on James's key) and `espn-fantasy` (reads private ESPN leagues).
+3. **Outside services:** ESPN (scores, box scores, rosters, inactives, news, fantasy — free public feeds, not an official partnership), Anthropic / Claude (reading slips), Supabase (accounts and data), GitHub Pages (hosting).
+4. **Docs** (`docs/`): handoff notes, to-do list, grading rules, pricing, marketing plan, App Store submission guide, domain setup guide.
 
-2. **The server pieces** (`supabase/`). The online account system (Supabase):
-   - accounts and bet storage,
-   - upload counting,
-   - invite codes,
-   - notification choices,
-   - three small server programs:
-     - `scan-slip` reads slip photos with Claude, using James's Anthropic key so users never need their own,
-     - `espn-fantasy` reads private fantasy leagues,
-     - the share-card page.
-
-   These are set up by running SQL files and pasting code into the Supabase website, which needs James's login.
-
-3. **Outside services it depends on:**
-   - **ESPN:** scores, box scores, rosters, inactive lists, news, fantasy leagues. These are ESPN's free public feeds, not an official partnership.
-   - **Anthropic (Claude):** reading slip photos.
-   - **Supabase:** accounts and the database.
-   - **GitHub Pages:** hosting the website.
-
-4. **Docs** (`docs/`). Handoff notes, the to-do list, grading rules, pricing, marketing plan, App Store submission guide, domain setup guide.
+Related but separate: **Game Day HQ** (`jamesfaucett33/game-day-hq`), James's TV dashboard, which can pull BetKeyper bets.
 
 ---
 
-## 4. Finished vs. half-built vs. not started
+## 5. Finished vs. half-built vs. not started
 
 ### Finished and live
-- Bet tracking, live game tracking, automatic grading (NFL best tested; NBA, MLB, NHL and college supported by the same engine)
-- Photo upload with all the accuracy checks above; manual entry
-- Dashboard, Past search and filters, stats by legs, trips
-- Accounts with bet sync, share cards, invites, team color themes
+- Bet tracking, live tracking and automatic grading (NFL most tested; NBA, MLB, NHL and college use the same engine)
+- Photo upload with the cheaper reader chain and all the accuracy checks; manual entry; casino names
+- Dashboard, Past search and filters, stats by legs, trips, Void option
+- Accounts with bet sync, share cards and invites, team color themes
 - Plans screen and upload counting (pretend checkout during beta)
-- Fantasy tab for **public** ESPN leagues (fully working)
-
-### Built, but switched off until the Supabase step is done
-These are written and saved, but need the "Waiting on the computer" steps in `docs/TODO.md` (James's Supabase login, about 10 minutes):
-
-| Feature | What's missing |
-|---|---|
-| Cheaper slip reader (cheap model first, best model only when needed) | Redeploy `scan-slip` + run `setup-plans.sql` |
-| Casino name on retail tickets ("Spokane Tribe Casino") | Same redeploy |
-| Scanner writing official player spellings | Same redeploy |
-| **Private** ESPN fantasy leagues (James's league) | Deploy `espn-fantasy` |
-| Fantasy league follows you to every device | Run `setup-fantasy.sql` |
+- Fantasy tab for **public and private** ESPN leagues, with the league following you to every device
+- **Server side:** all database updates run, both server programs deployed
 
 ### Half-built
-- **Phone push notifications.** The app asks for permission and saves each phone's address, but the server program that actually *sends* "CASHED!" alerts doesn't exist yet (plan in `docs/NOTIFICATIONS.md`). Today, alerts only pop up while the app is open.
-- **betkeyper.com.** Instructions written (`docs/DOMAIN_SETUP_GODADDY.md`) and the code is ready to move, but the domain isn't connected yet. The app still lives at the GitHub address.
-- **Email.** Sign-up works, but confirmation emails, BetKeyper-branded emails and **Forgot password** aren't set up.
-- **Payments.** Prices, limits and the upgrade screens exist; real charging (Apple in-app purchase) does not.
-- **"Needs your call."** Works, but too many tickets still land there. A list of improvements is in `docs/TODO.md` (biggest one: read each leg's printed game date off the slip).
+- **Phone push notifications.** The app asks permission and saves each phone's address, but nothing *sends* alerts yet (plan in `docs/NOTIFICATIONS.md`). Alerts only show while the app is open.
+- **Payments.** Prices, limits and upgrade screens exist; real charging does not.
+- **Email and passwords.** Sign-up works; there's no Forgot password, and confirmation / branded emails aren't confirmed working.
+- **betkeyper.com.** Code is ready to move and the instructions are written, but the app still lives at the GitHub address; the domain hasn't been confirmed as connected.
+- **"Needs your call."** Works, but too many old tickets still land there. Biggest improvement: read each leg's printed game date off the slip.
+- **Settings that only save on the website** (see section 6, item 2).
 
 ### Not started
-- **App Store version** (see section 5)
-- **Sign in with ESPN** in the app (so private leagues connect without codes)
+- The **App Store version** itself (never built or run as an iPhone app)
+- Delete account, privacy policy and support pages
+- Sign in with ESPN (connect a private league with no codes)
 - Sign in with Google / Apple
 - Yahoo / Sleeper fantasy leagues
 - Marketing launch (plan exists in `docs/marketing/`)
 
 ---
 
-## 5. The biggest things standing between this and the App Store
+## 6. What stands between this and the App Store
 
-In rough order of how much they block a release:
-
-1. **It has never been built or run as a real iPhone app.** Everything so far has been built and tested as a website. The tools support an App Store build (`eas.json` is there), but nobody has done one. Expect a round of fixes the first time it runs as a native app.
-
-2. **Several settings are saved in a way that only works on the website.** Your bets and account are fine (they use phone-safe storage). But these use browser-only storage, so in the App Store app they'd **reset every time the app opens**:
-   - the fantasy league,
-   - team color theme,
-   - notification choices,
-   - invite code,
-   - the beta banner,
-   - the dashboard's period choice.
-
-   This is a contained fix: switch them to the same storage the bets use.
-
+1. **It has never been built or run as a real iPhone app.** Everything has been built and tested as a website. The build tools are in place (`eas.json`), but the first native build will need a round of fixes.
+2. **Some settings save only on the website.** Bets and accounts are fine. These use web-only storage and would **reset every time the iPhone app opens**: fantasy league (it does come back from the account), team colors, notification choices, invite code, the beta banner, the dashboard's period. A contained fix.
 3. **Apple requirements that are missing:**
-   - **Delete account inside the app.** Required because people create accounts in the app. Today "Delete data" only clears bets.
-   - **Camera and photo-library permission messages.** Apple rejects apps that ask for the camera or photos without a written reason. `app.json` has none.
-   - **Privacy policy and support pages** (web pages Apple links to), plus the privacy "nutrition label" in App Store Connect.
-   - **Real in-app purchases.** Apple requires its own payment system for upload plans and packs. That means connecting RevenueCat (or StoreKit), creating the products in App Store Connect, and replacing the pretend checkout. It also means setting the beta's free 50 uploads back to normal (`BETA_SCANS` in `src/plans.ts`).
-   - **Age rating and gambling review.** The app tracks bets but doesn't take them, which Apple generally allows. It will still get a 17+ rating, and the listing should be clear that it's a tracker. It should not promote sportsbooks.
+   - **Delete account** inside the app (required when accounts are created in the app; "Delete data" today only clears bets).
+   - **Camera and photo-library permission messages** (`app.json` has none; Apple rejects without them).
+   - **Privacy policy and support pages**, plus the privacy label in App Store Connect.
+   - **Real in-app purchases** for plans and packs (RevenueCat or StoreKit, products in App Store Connect), and end the beta's 50 free uploads (`BETA_SCANS` in `src/plans.ts`).
+   - **Age rating and review notes:** a bet tracker that doesn't take bets is generally allowed; expect 17+, describe it clearly as a tracker, don't promote sportsbooks.
+4. **Forgot password.** Reviewers often test it.
+5. **iPad.** `app.json` says iPad is supported, so Apple will want iPad screenshots and will test on iPad. Simpler to turn off for version 1.
+6. **Long-term risk (not a blocker): ESPN's free feeds.** Grading, rosters and fantasy all depend on data ESPN doesn't officially offer to other apps. It could change without notice; a paid sports-data provider is the usual fix once there's revenue.
 
-4. **The Supabase steps above.** Without them, the cheaper reader isn't on: every upload uses the most expensive model, which hurts the "profitable on every plan" goal. Private fantasy leagues also don't work.
-
-5. **Forgot password and confirmation emails.** People who forget their password currently have no way back in. Reviewers often test this.
-
-6. **Reliance on ESPN's free feeds.** Scores, grading, rosters and fantasy all use ESPN data that isn't officially offered to other apps. It works well today, but ESPN could change or block it without notice. It's not an App Store blocker, but it's the biggest long-term risk. A paid sports-data provider is the usual answer once there's revenue.
-
-7. **iPad.** `app.json` says the app supports iPad, which means Apple will also want iPad screenshots and will test it on an iPad. It's simpler to turn iPad off for version 1.
-
-The step-by-step Mac guide for the actual submission is in `docs/APP_STORE_SUBMISSION.md`.
+The step-by-step Mac guide for submitting is in `docs/APP_STORE_SUBMISSION.md`.
 
 ---
 
-## 6. Smaller cleanups found during the review
+## 7. Cleanups found in the review
 
-- **Leftover code.** The old on-phone text reader (`src/ocr.ts`, `src/slipParser.ts`) and `src/roster.ts` aren't used anymore. The reader's language files (`public/ocr`, about 11 MB) still get published with every update. Removing them makes the app smaller.
-- **Old "own API key" path.** The add-bet form can still use an Anthropic key saved on a device (`settings.anthropicApiKey`). The Profile option is gone, but the code path remains, along with the Anthropic library in the app's packages. It should be removed so every upload goes through the server and counts toward the plan.
-- **No saved automated tests.** The grading checks used during development live only in temporary session files, not in the project:
-  - 39 real-game tickets,
-  - 75 ticket wordings,
-  - an audit of 40 real Caesars slips.
-
-  They should be added to the project so every future change is checked the same way.
-- **Two names in the settings.** The app's internal name is still "bet-tracker" (`com.jamesfaucett.bettracker`). It's invisible to users and fine to keep, but it's permanent once the app is published, so decide before the first App Store build.
+- **Leftover code:** the old on-phone text reader (`src/ocr.ts`, `src/slipParser.ts`) and `src/roster.ts` aren't used, but the reader's language files (`public/ocr`, about 11 MB) still ship with every update.
+- **Old "own API key" path:** the add-bet form can still read slips with an Anthropic key saved on a device (`settings.anthropicApiKey`), and the Anthropic library is still in the app's packages. Remove so every upload goes through the server and counts toward the plan.
+- **No saved automated tests:** the grading tests (39 real-game tickets, 75 wordings, the 40-slip audit) live only in temporary session files. Save them into the project so every change is checked the same way.
+- **Brief "needs your call" flash:** while the app is grading a big batch of old tickets for the first time, finished tickets can show as "needs your call" until grading catches up. Confirm on a phone and hide tickets that are still being graded.
+- **Internal name:** the app's permanent ID is `com.jamesfaucett.bettracker`. Users never see it, but decide before the first App Store build because it can't change afterward.
 
 ---
 
-## 7. Suggested order from here
+## 8. To-do list, in order
 
-1. **Supabase steps** (10 minutes, on the computer). Turns on the cheaper reader and private fantasy leagues.
-2. **Fix the web-only storage** and **remove the leftovers** (code work, no logins needed).
-3. **Save the grading tests into the project.**
-4. **Email:** Forgot password, confirmation, branded emails. Needs the domain and email setup.
-5. **App Store must-haves:** delete account, permission messages, privacy and support pages, turn off iPad.
-6. **First native build → TestFlight** on James's iPhone. Fix whatever shows up.
-7. **Real payments** (RevenueCat + App Store products); end the beta's 50 free uploads.
-8. **Submit.**
+**Now (no logins needed unless noted)**
+1. **Confirm the cheaper reader is live:** upload a few slips, then check the `scan_costs` table in Supabase — the model column should mostly say Haiku. *(James, 5 minutes)*
+2. **Connect James's private fantasy league** (Fantasy → league ID → "My league is private" → `espn_s2` + `SWID` from Game Day HQ's `config.json`). Team: Cosmic Wolf. *(James, 2 minutes)*
+3. **Fix the web-only settings** so they save on a phone too.
+4. **Remove the leftovers** (old text reader and its 11 MB of files, the own-key path, unused packages).
+5. **Save the grading tests into the project.**
+6. **Fewer "needs your call" tickets:** read each leg's printed game date, better game and player matching, grade halves / quarters / first TD, hide the brief flash (full list in `docs/TODO.md`).
 
-Sign in with ESPN, push notifications and betkeyper.com can be done in parallel or right after launch.
+**Before the App Store**
+7. **Email:** Forgot password, confirmation and branded emails. *(Needs the domain and email setup)*
+8. **betkeyper.com:** connect the domain and move the app there. *(James's GoDaddy / Cloudflare logins)*
+9. **App Store must-haves:** delete account, permission messages, privacy and support pages, iPad off.
+10. **First native build → TestFlight** on James's iPhone; fix whatever shows up. Add **Sign in with ESPN** here, since it only works in the real app. *(Mac + Apple Developer account)*
+11. **Real payments:** RevenueCat + App Store products; end the beta's free uploads.
+12. **Push notifications:** build the sender so "CASHED!" reaches phones when the app is closed.
+13. **Submit to the App Store.**
+
+**After launch**
+- Sign in with Google / Apple; Yahoo and Sleeper leagues; more Game Day HQ features (play-by-play alerts, 100-yard milestones); paid sports data; marketing launch.
