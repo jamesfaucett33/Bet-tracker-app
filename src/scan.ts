@@ -138,6 +138,7 @@ interface RawLeg {
   market: RawMarket | null;
   away_team?: string;
   home_team?: string;
+  event_date?: string;
 }
 interface RawBet {
   sport: string;
@@ -150,6 +151,7 @@ interface RawBet {
   /** Casino / location printed on a retail ticket. */
   venue?: string | null;
   placed_date: string | null;
+  event_date?: string | null;
   status: string;
   legs: RawLeg[];
   ticket_id: string | null;
@@ -307,6 +309,9 @@ function toMarket(m: RawMarket | null | undefined, fallbackText: string): Market
   return parseMarket(fallbackText);
 }
 
+/** A YYYY-MM-DD date, or undefined for anything else. */
+const isoDay = (s: string | null | undefined) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s.trim()) ? s.trim() : undefined);
+
 function normalize(b: RawBet): ScannedBet {
   let odds = b.odds !== null && isValidAmerican(b.odds) ? b.odds : null;
   // Derive odds from stake and to-win when the slip doesn't print them.
@@ -343,13 +348,23 @@ function normalize(b: RawBet): ScannedBet {
       market: toMarket(l.market, l.pick ?? ''),
       game:
         l.away_team && l.home_team
-          ? { league: b.sport?.trim() || 'Other', away: l.away_team, home: l.home_team }
+          ? {
+              league: b.sport?.trim() || 'Other',
+              away: l.away_team,
+              home: l.home_team,
+              ...(isoDay(l.event_date) ? { date: isoDay(l.event_date) } : {}),
+            }
           : undefined,
     })),
     notes: b.ticket_id ? `Ticket ${b.ticket_id}` : '',
     game:
       b.away_team && b.home_team
-        ? { league: b.sport?.trim() || 'Other', away: b.away_team, home: b.home_team }
+        ? {
+            league: b.sport?.trim() || 'Other',
+            away: b.away_team,
+            home: b.home_team,
+            ...(isoDay(b.event_date) ? { date: isoDay(b.event_date) } : {}),
+          }
         : undefined,
     market: b.legs?.length ? undefined : toMarket(b.market, b.pick ?? ''),
   };

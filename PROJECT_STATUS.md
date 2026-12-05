@@ -148,7 +148,7 @@ The step-by-step Mac guide for submitting is in `docs/APP_STORE_SUBMISSION.md`.
 
 **Now (no logins needed unless noted)**
 1. **Confirm the cheaper reader is live:** upload a few slips, then check the `scan_costs` table in Supabase — the model column should mostly say Haiku. *(James, 5 minutes)*
-2. **Redeploy `espn-fantasy`** in Supabase (paste the latest code) so private leagues can browse other weeks. *(James, 2 minutes)*
+2. **Redeploy `scan-slip` and `espn-fantasy`** in Supabase (paste the latest code for each): the reader then picks up each leg's printed game date, and private leagues can browse other weeks. *(James, 5 minutes)*
 3. **Connect James's private fantasy league** (Fantasy → league ID → "My league is private" → `espn_s2` + `SWID` from Game Day HQ's `config.json`). Team: Cosmic Wolf. *(James, 2 minutes)*
 4. **Fix the web-only settings** so they save on a phone too.
 5. **Remove the leftovers** (old text reader and its 11 MB of files, the own-key path, unused packages).

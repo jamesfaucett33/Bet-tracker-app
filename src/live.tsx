@@ -269,6 +269,18 @@ export async function findEventId(
 ): Promise<string | null> {
   const path = LEAGUE_PATHS[game.league.toUpperCase()];
   if (!path || (!game.away && !game.home)) return null;
+  // The slip printed this game's date ("Event Time"): look there (and the
+  // days either side, for late games and time zones) before anything else.
+  if (game.date && /^\d{4}-\d{2}-\d{2}$/.test(game.date)) {
+    for (const off of [0, 1, -1]) {
+      const data = await scoreboard(path, ymd(game.date, off));
+      for (const ev of data.events ?? []) {
+        const teams = (ev.competitions?.[0]?.competitors ?? []).map(toTeam);
+        const ok = (name: string) => !name || teams.some((t: TeamScore) => teamMatches(t, name));
+        if (ok(game.away) && ok(game.home)) return String(ev.id);
+      }
+    }
+  }
   // No date on the slip (often a ticket uploaded after the game): take the
   // game nearest that day, looking back a week as well as ahead.
   const offsets = dateGuessed
@@ -1041,9 +1053,9 @@ function needsLegCheck(b: Bet): boolean {
  */
 export function betLegRefs(bet: Bet): (GameRef | undefined)[] {
   const markets = betMarkets(bet);
-  const whole = withLeague(betGame(bet));
+  const whole = withLeague(unpinIfWrongDay(betGame(bet)));
   return markets.map((m, i) => {
-    const stored = withLeague(bet.legs?.[i]?.game);
+    const stored = withLeague(unpinIfWrongDay(bet.legs?.[i]?.game));
     // A leg's own game only when it names both teams; otherwise the ticket's game.
     if (stored && stored.away && stored.home) return stored;
     const fromLeg = withLeague(legGame(m.label, m.market, bet.sport));
@@ -1056,8 +1068,48 @@ export function betLegRefs(bet: Bet): (GameRef | undefined)[] {
  * A game whose league isn't one ESPN knows by that name ("Football", "Pro
  * Football", "Other"): work it out from the sport word, else from the teams.
  */
-function withLeague(g: GameRef | undefined): GameRef | undefined {
-  if (!g || LEAGUE_PATHS[g.league?.toUpperCase?.() ?? '']) return g;
+/**
+ * A leg matched to a game on a different day than the slip printed (e.g. last
+ * week's game, from a misread placed date): forget that match so the right
+ * game is found again.
+ */
+function unpinIfWrongDay(g: GameRef | undefined): GameRef | undefined {
+  if (!g?.eventId || !g.date || !g.startsAt) return g;
+  const [y, m, d] = g.date.split('-').map(Number);
+  const printed = new Date(y, m - 1, d, 12).getTime();
+  if (Math.abs(g.startsAt - printed) <= 36 * 3600_000) return g;
+  const { eventId: _e, startsAt: _s, ...rest } = g;
+  return rest;
+}
+
+/** Is this one of the pro league's teams (by full name, abbreviation or nickname)? */
+function proTeam(lg: (typeof LEAGUES)[number], name: string): boolean {
+  const n = norm(name);
+  return TEAMS_BY_LEAGUE[lg].some((t) => {
+    const full = norm(t.name);
+    const nick = full.split(' ').pop()!;
+    return n === full || n === norm(t.abbr) || ` ${n} `.includes(` ${nick} `);
+  });
+}
+
+/**
+ * Slips print "Football" for the NFL and college alike (Caesars), and a reader
+ * can call a college game "NFL": when none of the named teams is an NFL / NBA
+ * team, it's the college game (Miami Hurricanes, Indiana Hoosiers…).
+ */
+function collegeIfNotPro(g: GameRef): GameRef {
+  const L = g.league?.toUpperCase?.();
+  const named = [g.away, g.home].filter(Boolean);
+  if (!named.length) return g;
+  if (L === 'NFL' && !named.some((n) => proTeam('NFL', n))) return { ...g, league: 'NCAAF' };
+  if (L === 'NBA' && !named.some((n) => proTeam('NBA', n))) return { ...g, league: 'NCAAB' };
+  return g;
+}
+
+function withLeague(g0: GameRef | undefined): GameRef | undefined {
+  if (!g0) return g0;
+  const g = collegeIfNotPro(g0);
+  if (LEAGUE_PATHS[g.league?.toUpperCase?.() ?? '']) return g;
   const sport = String(g.league ?? '').toLowerCase();
   const word = /college|ncaa/.test(sport)
     ? /basket/.test(sport) ? 'NCAAB' : /foot/.test(sport) ? 'NCAAF' : ''
@@ -1066,7 +1118,7 @@ function withLeague(g: GameRef | undefined): GameRef | undefined {
     : /base/.test(sport) ? 'MLB'
     : /hockey/.test(sport) ? 'NHL'
     : '';
-  if (word) return { ...g, league: word };
+  if (word) return collegeIfNotPro({ ...g, league: word });
   // By team: the one league both named teams play in.
   const hits = LEAGUES.filter((lg) =>
     [g.away, g.home]
@@ -1103,7 +1155,7 @@ const LiveContext = createContext<LiveCtx>({
   refresh: () => {},
 });
 
-const gameKey = (g: GameRef, date: string) => `${g.league}|${norm(g.away)}|${norm(g.home)}|${date}`;
+const gameKey = (g: GameRef, date: string) => `${g.league}|${norm(g.away)}|${norm(g.home)}|${g.date ?? date}`;
 
 export function LiveProvider({ children }: { children: React.ReactNode }) {
   const { bets, saveBet } = useStore();

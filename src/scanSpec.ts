@@ -21,6 +21,7 @@ How to fill each field (when something isn't on the slip, use "" for text, 0 for
 - sportsbook: the operator's brand name (e.g. Caesars, DraftKings, FanDuel), not the casino or venue. "" if unknown.
 - venue: for a printed retail ticket, the casino or location printed on it (e.g. "Spokane Tribe Casino"); "" for app or online bets, or if none is printed.
 - placed_date: the date the bet was placed as YYYY-MM-DD, or the event date if no placement date is shown. "" if no date is visible.
+- event_date (on the bet, and on each leg): the date of that game as YYYY-MM-DD, from the slip's event / game time (e.g. "Event Time: Dec 06 2026 | 10:00am" → 2026-12-06), not the date the bet was placed. "" if the slip doesn't show it.
 - status: won, lost or push only if the slip clearly shows the bet was settled that way (e.g. "Won", "Paid", "Lost", a green check on every leg); otherwise pending.
 - legs: for a parlay or teaser, one entry per leg with the selection (e.g. "Matthew Stafford 250+ passing + rushing yds") and that leg's American odds, or 0 when the slip doesn't show per-leg odds, plus that leg's game as away_team / home_team (full team names; important for multi-game parlays where each leg is a different game). Empty for single bets.
 - ticket_id: the ticket or bet ID if printed, else "".
@@ -69,6 +70,7 @@ export const SCHEMA = {
           'sportsbook',
           'venue',
           'placed_date',
+          'event_date',
           'status',
           'legs',
           'ticket_id',
@@ -86,19 +88,21 @@ export const SCHEMA = {
           sportsbook: { type: 'string' },
           venue: { type: 'string' },
           placed_date: { type: 'string' },
+          event_date: { type: 'string' },
           status: { type: 'string', enum: ['pending', 'won', 'lost', 'push'] },
           legs: {
             type: 'array',
             items: {
               type: 'object',
               additionalProperties: false,
-              required: ['pick', 'odds', 'market', 'away_team', 'home_team'],
+              required: ['pick', 'odds', 'market', 'away_team', 'home_team', 'event_date'],
               properties: {
                 pick: { type: 'string' },
                 odds: { type: 'integer' },
                 market: MARKET_SCHEMA,
                 away_team: { type: 'string' },
                 home_team: { type: 'string' },
+                event_date: { type: 'string' },
               },
             },
           },

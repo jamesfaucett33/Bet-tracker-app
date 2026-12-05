@@ -96,6 +96,8 @@ export interface GameRef {
   eventId?: string; // ESPN event id once matched
   /** Kickoff time (ms) of that game, once matched. */
   startsAt?: number;
+  /** The game's date as printed on the slip ("Event Time"), YYYY-MM-DD. */
+  date?: string;
 }
 
 export interface ParlayLeg {
