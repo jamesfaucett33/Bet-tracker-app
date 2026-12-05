@@ -91,7 +91,7 @@ export function SettingsScreen({
   const [page, setPage] = useState<Page>('menu');
   const alerts = useAlertsOn();
   const teamName = findTeam(activeTeamId)?.name ?? 'BetKeyper (default)';
-  const { settings, updateSettings, exportData, importData, clearAll, clearBets, bets } = useStore();
+  const { settings, updateSettings, exportData, importData, clearAll, clearBets, deleteBet, bets } = useStore();
   const [bankroll, setBankroll] = useState(
     settings.startingBankroll ? String(settings.startingBankroll) : '',
   );
@@ -248,6 +248,28 @@ export function SettingsScreen({
         ) : null}
         {page === 'danger' ? (
           <>
+          {(() => {
+            const start = new Date();
+            start.setHours(0, 0, 0, 0);
+            const old = bets.filter((b) => (b.createdAt ?? 0) < start.getTime());
+            return old.length && old.length < bets.length ? (
+              <>
+                <Button
+                  title={`Delete tickets uploaded before today (${old.length})`}
+                  variant="danger"
+                  onPress={() =>
+                    confirm(
+                      'Delete older tickets?',
+                      `This deletes the ${old.length} tickets you uploaded before today, on this device and in your account. The ${bets.length - old.length} you uploaded today stay.`,
+                      () => old.forEach((b) => deleteBet(b.id)),
+                      'Delete',
+                    )
+                  }
+                />
+                <View style={{ height: space.md }} />
+              </>
+            ) : null;
+          })()}
           <Button
             title={`Delete All Tickets (${bets.length})`}
             variant="danger"

@@ -146,6 +146,25 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     );
     const deletes = Object.keys(synced.current).filter((id) => !currentIds.has(id));
     if (!upserts.length && !deletes.length) return;
+    // Never send back a ticket that was deleted on another device: drop it here instead.
+    if (upserts.length) {
+      const { data: gone } = await sb
+        .from('bets')
+        .select('id')
+        .eq('deleted', true)
+        .in('id', upserts.map((b) => b.id));
+      const goneIds = new Set((gone ?? []).map((r: { id: string }) => r.id));
+      if (goneIds.size) {
+        applyRemote([], [...goneIds]);
+        betsRef.current = betsRef.current.filter((b) => !goneIds.has(b.id));
+        for (let i = upserts.length - 1; i >= 0; i--) if (goneIds.has(upserts[i].id)) upserts.splice(i, 1);
+        goneIds.forEach((id) => delete synced.current[id]);
+        if (!upserts.length && !deletes.length) {
+          await saveSynced();
+          return;
+        }
+      }
+    }
     const now = Date.now();
     const rows = [
       ...upserts.map((b) => ({
@@ -168,7 +187,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     upserts.forEach((b) => (synced.current[b.id] = ts(b)));
     deletes.forEach((id) => delete synced.current[id]);
     await saveSynced();
-  }, [userId, saveSynced]);
+  }, [userId, saveSynced, applyRemote]);
 
   // ---- full sync: pull, merge (newest edit wins), push ----
   const runSync = useCallback(async () => {
@@ -206,7 +225,9 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         const remoteTs = Date.parse(r.updated_at) || 0;
         const l = local.get(r.id);
         if (r.deleted) {
-          if (l && ts(l) <= remoteTs) deletedIds.push(r.id);
+          // A delete always wins: a copy on another device being graded or
+          // updated afterwards must not bring the ticket back.
+          if (l) deletedIds.push(r.id);
           delete synced.current[r.id];
           continue;
         }
