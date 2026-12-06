@@ -66,6 +66,8 @@ Everything in `docs/SESSION_NOTES.md` "Live now", plus (latest): account require
 
 **Server side is done (verified Dec 2):** every Supabase table exists (incl. `fantasy_connections`, `scan_retakes`) and both Edge Functions (`scan-slip`, `espn-fantasy`) are deployed. Still to confirm: the redeployed `scan-slip` is the new cheaper chain (upload a few slips, check `scan_costs.model`). Current overall status and the ordered to-do list: **`PROJECT_STATUS.md`** at the repo root.
 
+**Dec 6: Game Day HQ bet feed.** New Edge Function `supabase/functions/gameday-bets` serves James's tickets to the TV dashboard (game-day-hq) in its `BETKEEPER-INTEGRATION.md` format (this NFL week by default, `?all=1` for every ticket). Tested offline; **not deployed yet**: James does the steps in `docs/GAMEDAY_HQ_HANDOFF.md` (deploy with JWT check off, 2 secrets, `config.json` on the TV PC). Nothing changed in the game-day-hq repo. Claude couldn't read the account's 22 bets directly (owner-only data); `?all=1` will confirm the count.
+
 **Shipped in this session (all live on GitHub Pages):**
 - Grading accuracy: each-quarter props; game names in picks stripped; player not found never graded a miss; players matched to the right game (searches that day's games when a leg was pinned to the wrong game); first-initial required for last-name matches (Josh Allen ≠ Cyrus Allen); misread names tolerated (Mumfield → Mumpfield).
 - Didn't-play = VOID from ESPN's official game-day inactives (sports.core.api.espn.com roster `didNotPlay`); active with 0 stats = 0; hurt mid-game graded normally.

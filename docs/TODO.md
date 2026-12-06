@@ -33,6 +33,7 @@ Goal: "Needs your call" is the last resort, only after every automatic check has
 ## Waiting on the computer (James's logins)
 **Done Dec 2:** all Supabase SQL files run and `scan-slip` + `espn-fantasy` deployed (verified). Remaining below: domain / email.
 - [ ] **Redeploy `scan-slip`** (paste the latest `supabase/functions/scan-slip/index.ts`, Deploy) so the reader picks up each leg's printed game date ("Event Time"); until then tickets are matched from the placed date only.
+- [ ] **Game Day HQ bet feed:** deploy `gameday-bets` (JWT check off), add secrets `GAMEDAY_KEY` + `GAMEDAY_USER_ID`, put `betsUrl` / `betsAuth` in Game Day HQ's `config.json`. Step by step: `docs/GAMEDAY_HQ_HANDOFF.md`. Check it shows "All tickets (22)", then drop `?all=1`.
 - [ ] **Redeploy `espn-fantasy`** (paste the latest `supabase/functions/espn-fantasy/index.ts`, Deploy) so private leagues can browse past and upcoming weeks in the Fantasy tab. Until then a private league shows this week only.
 Hand `docs/DEPLOY_SCAN_CHAIN.md` (and `docs/COMPUTER_TASKS.md`) to Claude on the computer, or connect it to a session (Claude desktop app → Settings → Claude Code → Remote Control, pick the BetKeyper folder):
 - [ ] Re-run `supabase/setup-plans.sql` and redeploy `scan-slip`: turns on the cheaper reader (Haiku → Sonnet → retake → Opus) and logging retail tickets under the casino (e.g. Spokane Tribe Casino). Then rescan 4 tickets and check `scan_costs`.
