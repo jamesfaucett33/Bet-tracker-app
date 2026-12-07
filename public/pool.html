@@ -91,7 +91,7 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
 
 <section class="band">
   <h2>Every owner's teams</h2>
-  <p class="pay">Rank is the team's group from the draft (1 = best season-win odds). Ranked points = wins × rank. A tied game counts 0 for both teams.</p>
+  <p class="pay">Rank is the team's group from the draft (1 = best season-win odds). Ranked points = wins × rank. A tied game counts as half a win (half the rank in points).</p>
   <div class="owners" id="owners"></div>
 </section>
 
@@ -102,7 +102,7 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
     <p><b>Game 1, total wins:</b> most regular-season wins $200, second $100.<br>
     <b>Game 2, ranked points:</b> each regular-season win is worth the team's rank (a rank-4 win = 4 points). Most points $200.<br>
     <b>Game 3, playoffs:</b> each playoff win is worth the team's rank, and a #1 seed's first-round bye counts as a win. Most points $150; the Super Bowl winner's owner $150.</p>
-    <p>A tied game counts 0 for both teams. Owners tied for a paid spot split the money (two tied for most wins split $200 + $100).</p>
+    <p>A tied game counts as half a win for both teams, and half the rank in Game 2. Owners tied for a paid spot split the money (two tied for most wins split $200 + $100).</p>
     <p class="note">Scores come straight from ESPN and refresh every minute while games are on. Results never come from the Google Sheet; only the draft and ranks do.</p>
   </details>
 </section>
@@ -194,7 +194,7 @@ function stats() {
     else { if (v === 1) { t.pw++; if (g.week === 5) t.sb = true; } else t.out = true; }
   }
   for (const a of byes) if (T[a]) { T[a].pw++; T[a].bye = true; }
-  for (const t of Object.values(T)) { t.wins = t.w; t.pts = t.w * t.r; t.pp = t.pw * t.r; }
+  for (const t of Object.values(T)) { t.wins = t.w + t.t / 2; t.pts = t.wins * t.r; t.pp = t.pw * t.r; }
   const O = OWNERS.map(o => {
     const ts = Object.values(T).filter(t => t.o === o);
     const sum = k => ts.reduce((n, t) => n + t[k], 0);
