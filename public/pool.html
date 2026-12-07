@@ -154,7 +154,10 @@ $('games').addEventListener('click', e => {
 
 const URL0 = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard';
 const REG = Array.from({length:18}, (_, i) => ({type:2, week:i+1}));
-const POST = [1,2,3,5].map((w, i) => ({type:3, week:w, round:['Wild card','Divisional','Conference','Super Bowl'][i]}));
+// ESPN's playoff week numbers change by season (the Super Bowl was week 5 in 2025, week 4 in 2026),
+// so fetch all five and name each game's round from ESPN's own label; the Pro Bowl is skipped.
+const POST = [1,2,3,4,5].map(w => ({type:3, week:w}));
+const ROUND_BY_COUNT = {6:'Wild card', 4:'Divisional', 2:'Conference'};
 let games = [], teams = {}, timer = null, byes = [];
 const regDone = () => { const r = games.filter(g => g.type === 2); return r.length > 0 && r.every(g => g.final); };
 // The #1 seed in each conference sits out wild-card weekend: in this pool that bye counts as a playoff win.
@@ -170,18 +173,20 @@ async function getByes() {
   } catch (e) { return []; }
 }
 
+const noteOf = e => (e.competitions?.[0]?.notes || []).map(n => n.headline || '').join(' ');
 async function getWeek(p) {
   const r = await fetch(`${URL0}?seasontype=${p.type}&week=${p.week}&dates=${SEASON}`, {cache:'no-store'});
   if (!r.ok) throw new Error('ESPN ' + r.status);
   const d = await r.json();
-  return (d.events || []).map(e => {
-    const c = e.competitions[0], st = e.status.type;
+  const evs = (d.events || []).filter(e => !/pro bowl/i.test(noteOf(e)));
+  return evs.map(e => {
+    const c = e.competitions[0], st = e.status.type, note = noteOf(e);
     const side = c.competitors.map(x => {
       const t = x.team, a = ab(t.abbreviation);
       teams[a] = {name:t.shortDisplayName, logo:t.logo, color:t.color};
       return {a, home:x.homeAway==='home', score:Number(x.score)||0, rec:(x.records||[])[0]?.summary};
     }).sort((x, y) => x.home - y.home);
-    return {...p, date:e.date, state:st.state, final:st.completed, detail:e.status.type.shortDetail, side};
+    return {...p, sb:/super bowl/i.test(note), round:/super bowl/i.test(note) ? 'Super Bowl' : ROUND_BY_COUNT[evs.length] || 'Playoffs', date:e.date, state:st.state, final:st.completed, detail:e.status.type.shortDetail, side};
   });
 }
 
@@ -214,7 +219,7 @@ function stats() {
     if (!g.final) { if (g.type === 2) t.left++; continue; }
     const v = result(g, s.a);
     if (g.type === 2) { if (v === 1) t.w++; else if (v === 0) t.l++; else t.t++; }
-    else { if (v === 1) { t.pw++; if (g.week === 5) t.sb = true; } else t.out = true; }
+    else { if (v === 1) { t.pw++; if (g.sb) t.sb = true; } else t.out = true; }
   }
   for (const a of byes) if (T[a]) { T[a].pw++; T[a].bye = true; }
   for (const t of Object.values(T)) { t.wins = t.w + t.t / 2; t.pts = t.wins * t.r; t.pp = t.pw * t.r; }
