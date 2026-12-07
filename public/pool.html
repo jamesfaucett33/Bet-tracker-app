@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>8-Man NFL Pool</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: the agate page of a sports section — terse, exact, results first.
+   IDEA: a newspaper standings box that keeps itself up to date.
+   PICTURE: two big leaderboards with the payout line drawn on them.
+   COLOUR and TYPE: white, black ink, signal red for money and leaders; Archivo wide 800 for numbers.
+   LAYOUT: thick top rule, leaders first, then this week, then each owner's four teams. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f2f2f2);--mut:light-dark(#666,#9a9a9a);--line:light-dark(#ddd,#2a2a2a);--soft:light-dark(#f4f4f4,#181818);--red:#e4002b;--me:light-dark(#fff1f3,#2a0d13)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(22px,4vw,52px) max(5vw,16px);max-width:1240px;margin:0 auto}
+header.band{border-top:10px solid var(--ink);padding-bottom:10px}
+h1{font-size:clamp(30px,5vw,50px);line-height:1.05;margin:6px 0 10px;font-stretch:112%;font-weight:800;text-wrap:balance}
+h2{font-size:22px;font-stretch:112%;font-weight:800;margin:0 0 4px}
+.kick{font-weight:700;color:var(--red)}
+.sub{color:var(--mut);margin:0}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px}
+button,select{font:inherit;font-size:16px;min-height:44px;padding:0 14px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);border-radius:0;cursor:pointer}
+button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.games{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:clamp(20px,3vw,40px)}
+.board{border-top:4px solid var(--ink);padding-top:12px}
+.pay{color:var(--mut);font-size:14px;margin:0 0 10px}
+.row{display:grid;grid-template-columns:2.2em 5.5em minmax(0,1fr) 4.2em;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--line)}
+.row.me{background:var(--me)}
+.pos{font-weight:800;color:var(--mut);font-variant-numeric:tabular-nums}
+.nm{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.track{height:18px;background:var(--soft);position:relative}
+.fill{height:100%;background:var(--ink)}
+.row.paid .fill{background:var(--red)}
+.num{font-weight:800;font-stretch:115%;font-size:20px;text-align:right;font-variant-numeric:tabular-nums}
+.tag{font-size:12px;font-weight:700;color:var(--red);white-space:nowrap}
+.left{font-size:13px;color:var(--mut)}
+.wk{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:12px}
+.gm{border:1px solid var(--line);padding:10px 12px}
+.gm .st{font-size:13px;color:var(--mut);display:flex;justify-content:space-between;gap:8px}
+.gm .live{color:var(--red);font-weight:700}
+.tm{display:grid;grid-template-columns:26px minmax(0,1fr) auto 2.6em;gap:8px;align-items:center;padding:3px 0}
+.tm img{width:26px;height:26px}
+.tm .ow{font-size:13px;color:var(--mut);white-space:nowrap}
+.tm .sc{font-weight:800;text-align:right;font-variant-numeric:tabular-nums}
+.tm.w .sc,.tm.w b{color:var(--red)}
+.owners{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:20px}
+.oc{border-top:3px solid var(--ink);padding-top:8px}
+.oc.me{border-color:var(--red)}
+.oc h3{margin:0 0 6px;font-size:19px;font-stretch:112%;display:flex;justify-content:space-between;gap:8px}
+.oc h3 small{font-weight:600;color:var(--mut);font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{font-size:12px;color:var(--mut);font-weight:600;text-align:right;padding:2px 4px}
+th:first-child{text-align:left}
+td{padding:4px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td:first-child{text-align:left;white-space:normal}
+td img{width:20px;height:20px;vertical-align:-5px;margin-right:6px}
+.rk{display:inline-block;min-width:1.6em;text-align:center;font-weight:800;font-size:12px;border:1.5px solid currentColor}
+details{border-top:1px solid var(--line);padding-top:10px}
+summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
+.note{font-size:14px;color:var(--mut)}
+.err{color:var(--red);font-weight:700}
+@media(max-width:600px){table{font-size:13px}.row{grid-template-columns:2em 4.6em minmax(0,1fr) 3.6em}}
+@media(prefers-reduced-motion:no-preference){.fill{transition:width .6s ease}}
+</style>
+</head>
+<body>
+<header class="band">
+  <div class="kick">8-man NFL team game · <span id="season">2026</span> season</div>
+  <h1 id="headline">Loading standings from ESPN…</h1>
+  <p class="sub" id="updated">Every win counts the moment the game goes final.</p>
+  <div class="bar">
+    <label for="who" class="sub">Highlight</label>
+    <select id="who"></select>
+    <button id="refresh" type="button">Refresh</button>
+  </div>
+</header>
+
+<section class="band" style="padding-top:10px">
+  <div class="games" id="games"></div>
+</section>
+
+<section class="band">
+  <h2 id="wkTitle">This week</h2>
+  <p class="pay" id="wkSub"></p>
+  <div class="wk" id="week"></div>
+</section>
+
+<section class="band">
+  <h2>Every owner's teams</h2>
+  <p class="pay">Rank is the team's group from the draft (1 = best season-win odds). Ranked points = wins × rank. A tie counts half.</p>
+  <div class="owners" id="owners"></div>
+</section>
+
+<section class="band">
+  <details>
+    <summary>Rules and payouts</summary>
+    <p>All 32 teams drafted, eight owners at $100 each, four teams per owner (slow snake). Each team carries a group rank 1–4 from DraftKings season win totals, eight teams per group.</p>
+    <p><b>Game 1, total wins:</b> most regular-season wins $200, second $100.<br>
+    <b>Game 2, ranked points:</b> each win is worth the team's rank (a rank-4 win = 4 points). Most points $200.<br>
+    <b>Game 3, playoffs:</b> most playoff wins $150, Super Bowl winner's owner $150.</p>
+    <p class="note">Scores come straight from ESPN and refresh every minute while games are on. The Google Sheet is still the official record.</p>
+  </details>
+</section>
+
+<script>
+{
+const SEASON = Number(new URLSearchParams(location.search).get('season')) || 2026;
+// owner, ESPN abbreviation, group rank (from the Draft tab)
+const DRAFT = [
+ ['Rhett','LAR',1],['Jon','BUF',1],['Dustin','SEA',1],['Quincy','DET',1],['Nate','CIN',2],['Matt','BAL',1],['Adam','JAX',3],['James','IND',3],
+ ['James','TB',3],['Adam','DEN',2],['Matt','HOU',2],['Nate','CAR',4],['Quincy','KC',1],['Dustin','PHI',1],['Jon','LAC',2],['Rhett','NE',1],
+ ['Rhett','CHI',2],['Jon','SF',2],['Dustin','DAL',2],['Quincy','LV',4],['Nate','MIN',3],['Matt','NO',3],['Adam','ATL',4],['James','GB',2],
+ ['James','PIT',3],['Adam','NYG',3],['Matt','WSH',3],['Nate','TEN',4],['Quincy','ARI',4],['Dustin','NYJ',4],['Jon','MIA',4],['Rhett','CLE',4]];
+const OWNERS = ['Rhett','Jon','Dustin','Quincy','Nate','Matt','Adam','James'];
+const OWNER_OF = Object.fromEntries(DRAFT.map(([o,t,r]) => [t,{o,r}]));
+const ALIAS = {WAS:'WSH',JAC:'JAX',LA:'LAR'};
+const ab = a => ALIAS[a] || a;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = n => Number.isInteger(n) ? String(n) : n.toFixed(1);
+let me = 'James'; try { me = localStorage.getItem('poolMe') || 'James'; } catch (e) {}
+$('season').textContent = SEASON;
+$('who').innerHTML = OWNERS.map(o => `<option${o===me?' selected':''}>${o}</option>`).join('');
+$('who').addEventListener('change', e => { me = e.target.value; try { localStorage.setItem('poolMe', me); } catch (x) {} render(); });
+$('refresh').addEventListener('click', () => load());
+
+const URL0 = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard';
+const REG = Array.from({length:18}, (_, i) => ({type:2, week:i+1}));
+const POST = [1,2,3,5].map((w, i) => ({type:3, week:w, round:['Wild card','Divisional','Conference','Super Bowl'][i]}));
+let games = [], teams = {}, timer = null;
+
+async function getWeek(p) {
+  const r = await fetch(`${URL0}?seasontype=${p.type}&week=${p.week}&dates=${SEASON}`, {cache:'no-store'});
+  if (!r.ok) throw new Error('ESPN ' + r.status);
+  const d = await r.json();
+  return (d.events || []).map(e => {
+    const c = e.competitions[0], st = e.status.type;
+    const side = c.competitors.map(x => {
+      const t = x.team, a = ab(t.abbreviation);
+      teams[a] = {name:t.shortDisplayName, logo:t.logo, color:t.color};
+      return {a, home:x.homeAway==='home', score:Number(x.score)||0, rec:(x.records||[])[0]?.summary};
+    }).sort((x, y) => x.home - y.home);
+    return {...p, date:e.date, state:st.state, final:st.completed, detail:e.status.type.shortDetail, side};
+  });
+}
+
+async function load() {
+  $('refresh').disabled = true;
+  try {
+    const all = await Promise.all([...REG, ...POST].map(getWeek));
+    games = all.flat(); render();
+    $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) + ' from ESPN. Every win counts the moment the game goes final.';
+  } catch (e) {
+    $('updated').innerHTML = '<span class="err">Couldn’t reach ESPN. Tap Refresh to try again.</span>';
+  }
+  $('refresh').disabled = false;
+  clearTimeout(timer);
+  timer = setTimeout(load, games.some(g => g.state === 'in') ? 60000 : 600000);
+}
+
+function result(g, a) {
+  const i = g.side.findIndex(s => s.a === a), me = g.side[i], op = g.side[1 - i];
+  return me.score > op.score ? 1 : me.score === op.score ? 0.5 : 0;
+}
+
+function stats() {
+  const T = {};
+  for (const [o, a, r] of DRAFT) T[a] = {a, o, r, w:0, l:0, t:0, left:0, pw:0, sb:false, out:false};
+  for (const g of games) for (const s of g.side) {
+    const t = T[s.a]; if (!t) continue;
+    if (!g.final) { if (g.type === 2) t.left++; continue; }
+    const v = result(g, s.a);
+    if (g.type === 2) { if (v === 1) t.w++; else if (v === 0) t.l++; else t.t++; }
+    else { if (v === 1) { t.pw++; if (g.week === 5) t.sb = true; } else t.out = true; }
+  }
+  for (const t of Object.values(T)) { t.wins = t.w + t.t / 2; t.pts = t.wins * t.r; }
+  const O = OWNERS.map(o => {
+    const ts = Object.values(T).filter(t => t.o === o);
+    const sum = k => ts.reduce((n, t) => n + t[k], 0);
+    return {o, ts, wins:sum('wins'), pts:sum('pts'), pw:sum('pw'), left:sum('left'), sb:ts.some(t => t.sb), alive:ts.filter(t => playoffAlive(t)).length};
+  });
+  return {T, O};
+}
+function playoffAlive(t) { return games.some(g => g.type === 3 && g.side.some(s => s.a === t.a)) && !t.out; }
+
+function places(list, key) {
+  return list.slice().sort((a, b) => b[key] - a[key]).map((x, i, arr) => {
+    const p = arr.findIndex(y => y[key] === x[key]) + 1;
+    const tied = arr.filter(y => y[key] === x[key]).length > 1;
+    return {...x, place:p, label:(tied ? 'T' : '') + p};
+  });
+}
+
+function board(title, pay, list, key, prizes, note) {
+  const ranked = places(list, key), max = Math.max(1, ...ranked.map(x => x[key]));
+  const rows = ranked.map(x => {
+    const prize = prizes[x.place - 1];
+    return `<div class="row${x.o===me?' me':''}${prize?' paid':''}">
+      <span class="pos">${x.label}</span>
+      <span class="nm">${esc(x.o)}${prize?` <span class="tag">${prize}</span>`:''}</span>
+      <span class="track"><span class="fill" style="display:block;width:${(x[key]/max*100).toFixed(1)}%"></span></span>
+      <span class="num">${fmt(x[key])}</span></div>`;
+  }).join('');
+  return `<div class="board"><h2>${title}</h2><p class="pay">${pay}</p>${rows}${note ? `<p class="left">${note}</p>` : ''}</div>`;
+}
+
+function render() {
+  if (!games.length) return;
+  const {T, O} = stats();
+  const g1 = places(O, 'wins'), g2 = places(O, 'pts');
+  const postStarted = games.some(g => g.type === 3 && g.final);
+  const regLeft = O.reduce((n, o) => n + o.left, 0) / 2;
+  const lead = l => l.filter(x => x.place === 1).map(x => x.o).join(' and ');
+  $('headline').textContent = `${lead(g2)} lead${g2.filter(x=>x.place===1).length>1?'':'s'} ranked points; ${lead(g1)} lead${g1.filter(x=>x.place===1).length>1?'':'s'} total wins`;
+  const mine = O.find(x => x.o === me);
+  const left = `${me} has ${mine.left} regular-season game${mine.left===1?'':'s'} left. ${regLeft} pool game${regLeft===1?'':'s'} left in all.`;
+  const sbOwner = O.find(x => x.sb);
+  const p3note = !postStarted ? 'Starts with wild-card weekend. Counts every playoff win, Super Bowl included.'
+    : sbOwner ? `Super Bowl $150: ${esc(sbOwner.o)}` : 'Teams still alive: ' + O.filter(x => x.alive).map(x => `${esc(x.o)} ${x.alive}`).join(' · ');
+  $('games').innerHTML =
+    board('Game 1 · Total wins', 'Regular-season wins. 1st $200 · 2nd $100.', O, 'wins', ['$200','$100'], left) +
+    board('Game 2 · Ranked points', 'Each win is worth the team’s rank. 1st $200.', O, 'pts', ['$200'], '') +
+    (postStarted ? board('Game 3 · Playoffs', 'Most playoff wins $150 · Super Bowl winner $150.', O, 'pw', ['$150'], p3note)
+      : `<div class="board"><h2>Game 3 · Playoffs</h2><p class="pay">Most playoff wins $150 · Super Bowl winner $150.</p><p>Nothing counts yet. This board fills in on its own from wild-card weekend through the Super Bowl.</p></div>`);
+  renderWeek(T);
+  $('owners').innerHTML = g2.map(x => {
+    const o = O.find(y => y.o === x.o);
+    const rows = o.ts.sort((a, b) => b.pts - a.pts || a.r - b.r).map(t => {
+      const tm = teams[t.a] || {name:t.a};
+      return `<tr><td>${tm.logo ? `<img src="${esc(tm.logo)}" alt="">` : ''}${esc(tm.name)}</td><td><span class="rk">${t.r}</span></td>
+        <td>${t.w}-${t.l}${t.t ? '-' + t.t : ''}</td><td>${fmt(t.pts)}</td><td>${t.left}</td>${postStarted ? `<td>${t.pw}</td>` : ''}</tr>`;
+    }).join('');
+    return `<div class="oc${x.o===me?' me':''}"><h3>${esc(x.o)} <small>${fmt(o.wins)} wins · ${fmt(o.pts)} pts</small></h3>
+      <table><thead><tr><th>Team</th><th>Rank</th><th>W-L</th><th>Pts</th><th>Left</th>${postStarted ? '<th>Playoff W</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  }).join('');
+}
+
+function renderWeek(T) {
+  let wk = games.filter(g => !g.final && g.state !== 'post').sort((a, b) => (a.type - b.type) || (a.week - b.week))[0];
+  if (!wk) wk = games.filter(g => g.final).sort((a, b) => new Date(b.date) - new Date(a.date))[0];
+  if (!wk) { $('week').innerHTML = ''; return; }
+  const list = games.filter(g => g.type === wk.type && g.week === wk.week).sort((a, b) => {
+    const o = s => s === 'in' ? 0 : s === 'pre' ? 1 : 2;
+    return o(a.state) - o(b.state) || new Date(a.date) - new Date(b.date);
+  });
+  $('wkTitle').textContent = wk.type === 2 ? `Week ${wk.week}` : wk.round;
+  const live = list.filter(g => g.state === 'in').length;
+  $('wkSub').textContent = (live ? `${live} live now · ` : '') + 'A win adds the rank to its owner’s Game 2 score.';
+  $('week').innerHTML = list.map(g => {
+    const when = g.state === 'pre' ? new Date(g.date).toLocaleString([], {weekday:'short', hour:'numeric', minute:'2-digit'}) : g.detail;
+    const sides = g.side.map(s => {
+      const t = teams[s.a] || {name:s.a}, own = OWNER_OF[s.a];
+      const win = g.final && result(g, s.a) === 1;
+      const val = own ? (wk.type === 2 ? `+${own.r}` : '') : '';
+      return `<div class="tm${win?' w':''}">${t.logo ? `<img src="${esc(t.logo)}" alt="">` : '<span></span>'}
+        <span><b>${esc(t.name)}</b> <span class="ow">${own ? esc(own.o) + (val ? ' · ' + val : '') : ''}</span></span>
+        <span class="ow">${esc(s.rec || '')}</span><span class="sc">${g.state === 'pre' ? '' : s.score}</span></div>`;
+    }).join('');
+    return `<div class="gm"><div class="st"><span class="${g.state==='in'?'live':''}">${esc(when)}</span></div>${sides}</div>`;
+  }).join('');
+}
+
+load();
+}
+</script>
+</body>
+</html>
