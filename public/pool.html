@@ -91,7 +91,7 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
 
 <section class="band">
   <h2>Every owner's teams</h2>
-  <p class="pay">Rank is the team's group from the draft (1 = best season-win odds). Ranked points = wins × rank. A tie counts half.</p>
+  <p class="pay">Rank is the team's group from the draft (1 = best season-win odds). Ranked points = wins × rank. A tied game counts 0 for both teams.</p>
   <div class="owners" id="owners"></div>
 </section>
 
@@ -100,9 +100,10 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
     <summary>Rules and payouts</summary>
     <p>All 32 teams drafted, eight owners at $100 each, four teams per owner (slow snake). Each team carries a group rank 1–4 from DraftKings season win totals, eight teams per group.</p>
     <p><b>Game 1, total wins:</b> most regular-season wins $200, second $100.<br>
-    <b>Game 2, ranked points:</b> each win is worth the team's rank (a rank-4 win = 4 points). Most points $200.<br>
-    <b>Game 3, playoffs:</b> most playoff wins $150, Super Bowl winner's owner $150.</p>
-    <p class="note">Scores come straight from ESPN and refresh every minute while games are on. The Google Sheet is still the official record.</p>
+    <b>Game 2, ranked points:</b> each regular-season win is worth the team's rank (a rank-4 win = 4 points). Most points $200.<br>
+    <b>Game 3, playoffs:</b> each playoff win is worth the team's rank, and a #1 seed's first-round bye counts as a win. Most points $150; the Super Bowl winner's owner $150.</p>
+    <p>A tied game counts 0 for both teams. Owners tied for a paid spot split the money (two tied for most wins split $200 + $100).</p>
+    <p class="note">Scores come straight from ESPN and refresh every minute while games are on. Results never come from the Google Sheet; only the draft and ranks do.</p>
   </details>
 </section>
 
@@ -131,7 +132,20 @@ $('refresh').addEventListener('click', () => load());
 const URL0 = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard';
 const REG = Array.from({length:18}, (_, i) => ({type:2, week:i+1}));
 const POST = [1,2,3,5].map((w, i) => ({type:3, week:w, round:['Wild card','Divisional','Conference','Super Bowl'][i]}));
-let games = [], teams = {}, timer = null;
+let games = [], teams = {}, timer = null, byes = [];
+const regDone = () => { const r = games.filter(g => g.type === 2); return r.length > 0 && r.every(g => g.final); };
+// The #1 seed in each conference sits out wild-card weekend: in this pool that bye counts as a playoff win.
+async function getByes() {
+  try {
+    const r = await fetch(`https://site.api.espn.com/apis/v2/sports/football/nfl/standings?season=${SEASON}&seasontype=2`, {cache:'no-store'});
+    const d = await r.json(), out = [];
+    for (const c of d.children || []) for (const e of c.standings?.entries || []) {
+      const seed = (e.stats || []).find(x => x.name === 'playoffSeed');
+      if (seed && Number(seed.value) === 1) out.push(ab(e.team.abbreviation));
+    }
+    return out.length === 2 ? out : [];
+  } catch (e) { return []; }
+}
 
 async function getWeek(p) {
   const r = await fetch(`${URL0}?seasontype=${p.type}&week=${p.week}&dates=${SEASON}`, {cache:'no-store'});
@@ -152,7 +166,9 @@ async function load() {
   $('refresh').disabled = true;
   try {
     const all = await Promise.all([...REG, ...POST].map(getWeek));
-    games = all.flat(); render();
+    games = all.flat();
+    if (regDone() && !byes.length) byes = await getByes();
+    render();
     $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) + ' from ESPN. Every win counts the moment the game goes final.';
   } catch (e) {
     $('updated').innerHTML = '<span class="err">Couldn’t reach ESPN. Tap Refresh to try again.</span>';
@@ -177,15 +193,16 @@ function stats() {
     if (g.type === 2) { if (v === 1) t.w++; else if (v === 0) t.l++; else t.t++; }
     else { if (v === 1) { t.pw++; if (g.week === 5) t.sb = true; } else t.out = true; }
   }
-  for (const t of Object.values(T)) { t.wins = t.w + t.t / 2; t.pts = t.wins * t.r; }
+  for (const a of byes) if (T[a]) { T[a].pw++; T[a].bye = true; }
+  for (const t of Object.values(T)) { t.wins = t.w; t.pts = t.w * t.r; t.pp = t.pw * t.r; }
   const O = OWNERS.map(o => {
     const ts = Object.values(T).filter(t => t.o === o);
     const sum = k => ts.reduce((n, t) => n + t[k], 0);
-    return {o, ts, wins:sum('wins'), pts:sum('pts'), pw:sum('pw'), left:sum('left'), sb:ts.some(t => t.sb), alive:ts.filter(t => playoffAlive(t)).length};
+    return {o, ts, wins:sum('wins'), pts:sum('pts'), pw:sum('pw'), pp:sum('pp'), left:sum('left'), sb:ts.some(t => t.sb), alive:ts.filter(t => playoffAlive(t)).length};
   });
   return {T, O};
 }
-function playoffAlive(t) { return games.some(g => g.type === 3 && g.side.some(s => s.a === t.a)) && !t.out; }
+function playoffAlive(t) { return (t.bye || games.some(g => g.type === 3 && g.side.some(s => s.a === t.a))) && !t.out; }
 
 function places(list, key) {
   return list.slice().sort((a, b) => b[key] - a[key]).map((x, i, arr) => {
@@ -195,10 +212,18 @@ function places(list, key) {
   });
 }
 
+// Owners tied for paid places split those places' money evenly.
+function share(ranked, x, key, prizes) {
+  const n = ranked.filter(y => y[key] === x[key]).length;
+  let total = 0; for (let i = x.place - 1; i < x.place - 1 + n; i++) total += prizes[i] || 0;
+  if (!total) return '';
+  const each = total / n;
+  return '$' + (Number.isInteger(each) ? each : each.toFixed(2)) + (n > 1 ? ' split' : '');
+}
 function board(title, pay, list, key, prizes, note) {
   const ranked = places(list, key), max = Math.max(1, ...ranked.map(x => x[key]));
   const rows = ranked.map(x => {
-    const prize = prizes[x.place - 1];
+    const prize = share(ranked, x, key, prizes);
     return `<div class="row${x.o===me?' me':''}${prize?' paid':''}">
       <span class="pos">${x.label}</span>
       <span class="nm">${esc(x.o)}${prize?` <span class="tag">${prize}</span>`:''}</span>
@@ -212,30 +237,30 @@ function render() {
   if (!games.length) return;
   const {T, O} = stats();
   const g1 = places(O, 'wins'), g2 = places(O, 'pts');
-  const postStarted = games.some(g => g.type === 3 && g.final);
+  const postStarted = regDone() || games.some(g => g.type === 3 && g.final);
   const regLeft = O.reduce((n, o) => n + o.left, 0) / 2;
   const lead = l => l.filter(x => x.place === 1).map(x => x.o).join(' and ');
   $('headline').textContent = `${lead(g2)} lead${g2.filter(x=>x.place===1).length>1?'':'s'} ranked points; ${lead(g1)} lead${g1.filter(x=>x.place===1).length>1?'':'s'} total wins`;
   const mine = O.find(x => x.o === me);
   const left = `${me} has ${mine.left} regular-season game${mine.left===1?'':'s'} left. ${regLeft} pool game${regLeft===1?'':'s'} left in all.`;
   const sbOwner = O.find(x => x.sb);
-  const p3note = !postStarted ? 'Starts with wild-card weekend. Counts every playoff win, Super Bowl included.'
+  const p3note = !postStarted ? ''
     : sbOwner ? `Super Bowl $150: ${esc(sbOwner.o)}` : 'Teams still alive: ' + O.filter(x => x.alive).map(x => `${esc(x.o)} ${x.alive}`).join(' · ');
   $('games').innerHTML =
-    board('Game 1 · Total wins', 'Regular-season wins. 1st $200 · 2nd $100.', O, 'wins', ['$200','$100'], left) +
-    board('Game 2 · Ranked points', 'Each win is worth the team’s rank. 1st $200.', O, 'pts', ['$200'], '') +
-    (postStarted ? board('Game 3 · Playoffs', 'Most playoff wins $150 · Super Bowl winner $150.', O, 'pw', ['$150'], p3note)
-      : `<div class="board"><h2>Game 3 · Playoffs</h2><p class="pay">Most playoff wins $150 · Super Bowl winner $150.</p><p>Nothing counts yet. This board fills in on its own from wild-card weekend through the Super Bowl.</p></div>`);
+    board('Game 1 · Total wins', 'Regular-season wins. 1st $200 · 2nd $100.', O, 'wins', [200,100], left) +
+    board('Game 2 · Ranked points', 'Each win is worth the team’s rank. 1st $200.', O, 'pts', [200], '') +
+    (postStarted ? board('Game 3 · Playoffs', 'Each playoff win is worth the team’s rank; a #1 seed’s bye counts as a win. Most points $150 · Super Bowl winner $150.', O, 'pp', [150], p3note)
+      : `<div class="board"><h2>Game 3 · Playoffs</h2><p class="pay">Each playoff win is worth the team’s rank; a #1 seed’s bye counts as a win. Most points $150 · Super Bowl winner $150.</p><p>Nothing counts yet. This board fills in on its own from wild-card weekend through the Super Bowl.</p></div>`);
   renderWeek(T);
   $('owners').innerHTML = g2.map(x => {
     const o = O.find(y => y.o === x.o);
     const rows = o.ts.sort((a, b) => b.pts - a.pts || a.r - b.r).map(t => {
       const tm = teams[t.a] || {name:t.a};
       return `<tr><td>${tm.logo ? `<img src="${esc(tm.logo)}" alt="">` : ''}${esc(tm.name)}</td><td><span class="rk">${t.r}</span></td>
-        <td>${t.w}-${t.l}${t.t ? '-' + t.t : ''}</td><td>${fmt(t.pts)}</td><td>${t.left}</td>${postStarted ? `<td>${t.pw}</td>` : ''}</tr>`;
+        <td>${t.w}-${t.l}${t.t ? '-' + t.t : ''}</td><td>${fmt(t.pts)}</td><td>${t.left}</td>${postStarted ? `<td>${fmt(t.pp)}${t.bye ? ' (bye)' : ''}</td>` : ''}</tr>`;
     }).join('');
-    return `<div class="oc${x.o===me?' me':''}"><h3>${esc(x.o)} <small>${fmt(o.wins)} wins · ${fmt(o.pts)} pts</small></h3>
-      <table><thead><tr><th>Team</th><th>Rank</th><th>W-L</th><th>Pts</th><th>Left</th>${postStarted ? '<th>Playoff W</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    return `<div class="oc${x.o===me?' me':''}"><h3>${esc(x.o)} <small>${fmt(o.wins)} wins · ${fmt(o.pts)} pts${postStarted ? ' · ' + fmt(o.pp) + ' playoff' : ''}</small></h3>
+      <table><thead><tr><th>Team</th><th>Rank</th><th>W-L</th><th>Pts</th><th>Left</th>${postStarted ? '<th>Playoff pts</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>`;
   }).join('');
 }
 
@@ -249,13 +274,13 @@ function renderWeek(T) {
   });
   $('wkTitle').textContent = wk.type === 2 ? `Week ${wk.week}` : wk.round;
   const live = list.filter(g => g.state === 'in').length;
-  $('wkSub').textContent = (live ? `${live} live now · ` : '') + 'A win adds the rank to its owner’s Game 2 score.';
+  $('wkSub').textContent = (live ? `${live} live now · ` : '') + 'A win adds the team’s rank to its owner’s ' + (wk.type === 2 ? 'Game 2' : 'Game 3') + ' score.';
   $('week').innerHTML = list.map(g => {
     const when = g.state === 'pre' ? new Date(g.date).toLocaleString([], {weekday:'short', hour:'numeric', minute:'2-digit'}) : g.detail;
     const sides = g.side.map(s => {
       const t = teams[s.a] || {name:s.a}, own = OWNER_OF[s.a];
       const win = g.final && result(g, s.a) === 1;
-      const val = own ? (wk.type === 2 ? `+${own.r}` : '') : '';
+      const val = own ? `+${own.r}` : '';
       return `<div class="tm${win?' w':''}">${t.logo ? `<img src="${esc(t.logo)}" alt="">` : '<span></span>'}
         <span><b>${esc(t.name)}</b> <span class="ow">${own ? esc(own.o) + (val ? ' · ' + val : '') : ''}</span></span>
         <span class="ow">${esc(s.rec || '')}</span><span class="sc">${g.state === 'pre' ? '' : s.score}</span></div>`;
