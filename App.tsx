@@ -276,15 +276,6 @@ function Main() {
                 <Text style={{ color: colors.text }}>Bet</Text>
                 <Text style={{ color: colors.brand }}>Keyper</Text>
               </Text>
-              <Pressable
-                onPress={() => setSearching(true)}
-                hitSlop={8}
-                style={({ pressed }) => [styles.searchBtn, pressed && { opacity: 0.7 }]}
-                accessibilityRole="button"
-                accessibilityLabel="Search bets"
-              >
-                <Text style={styles.searchIcon}>🔍</Text>
-              </Pressable>
             </View>
             <Text style={styles.slogan} numberOfLines={1}>
               Every ticket. Every book. One place.
@@ -292,6 +283,18 @@ function Main() {
           </View>
           <ScanBadge />
         </View>
+        {/* Search every ticket, from every page. */}
+        <Pressable
+          onPress={() => setSearching(true)}
+          style={({ pressed }) => [styles.searchBar, pressed && { opacity: 0.8 }]}
+          accessibilityRole="search"
+          accessibilityLabel="Search bets"
+        >
+          <Text style={styles.searchIcon}>🔍</Text>
+          <Text style={styles.searchPlaceholder} numberOfLines={1}>
+            {searchQuery.trim() ? searchQuery : 'Search bets: player, team, ticket #…'}
+          </Text>
+        </Pressable>
         <UpdateBanner />
         <ImportBanner link={link} />
       </SafeAreaView>
@@ -529,17 +532,20 @@ const styles = StyleSheet.create({
   },
   badge: { width: 38, height: 38 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  searchBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: space.sm,
+    paddingHorizontal: space.md,
+    paddingVertical: 9,
+    borderRadius: 12,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
-  searchIcon: { fontSize: 14 },
+  searchPlaceholder: { flex: 1, color: colors.textFaint, fontSize: 15, fontWeight: '600' },
+  searchIcon: { fontSize: 15 },
   tabBar: {
     flexDirection: 'row',
     backgroundColor: colors.surface,
