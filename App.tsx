@@ -19,6 +19,7 @@ captureReferral();
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AddMode, BetFormScreen } from './src/screens/BetFormScreen';
 import { TicketScreen } from './src/screens/TicketScreen';
+import { SearchScreen } from './src/screens/SearchScreen';
 import { FantasyScreen } from './src/screens/FantasyScreen';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
 import { BetsScreen } from './src/screens/BetsScreen';
@@ -229,6 +230,10 @@ function Main() {
   const plansOpen = usePlansOpen();
   const [addMenu, setAddMenu] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
+  // Search every ticket (🔍 in the header). The words stay while a result is open.
+  const [searching, setSearching] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [backToSearch, setBackToSearch] = useState(false);
   const [addMode, setAddMode] = useState<AddMode | undefined>(undefined);
   const startAdd = (mode: AddMode) => {
     setAddMenu(false);
@@ -266,10 +271,21 @@ function Main() {
         <View style={styles.brandRow}>
           <Image source={require('./assets/badge.png')} style={styles.badge} />
           <View style={{ flex: 1 }}>
-            <Text style={styles.title}>
-              <Text style={{ color: colors.text }}>Bet</Text>
-              <Text style={{ color: colors.brand }}>Keyper</Text>
-            </Text>
+            <View style={styles.titleRow}>
+              <Text style={styles.title}>
+                <Text style={{ color: colors.text }}>Bet</Text>
+                <Text style={{ color: colors.brand }}>Keyper</Text>
+              </Text>
+              <Pressable
+                onPress={() => setSearching(true)}
+                hitSlop={8}
+                style={({ pressed }) => [styles.searchBtn, pressed && { opacity: 0.7 }]}
+                accessibilityRole="button"
+                accessibilityLabel="Search bets"
+              >
+                <Text style={styles.searchIcon}>🔍</Text>
+              </Pressable>
+            </View>
             <Text style={styles.slogan} numberOfLines={1}>
               Every ticket. Every book. One place.
             </Text>
@@ -415,10 +431,42 @@ function Main() {
             {viewing ? (
               <TicketScreen
                 betId={viewing}
-                onClose={() => setViewing(null)}
+                onClose={() => {
+                  setViewing(null);
+                  // Opened from search: go back to the results.
+                  if (backToSearch) {
+                    setBackToSearch(false);
+                    setSearching(true);
+                  }
+                }}
                 onEdit={(b) => {
                   setViewing(null);
+                  setBackToSearch(false);
                   editBet(b);
+                }}
+              />
+            ) : null}
+          </ModalSafe>
+        </SafeAreaProvider>
+      </Modal>
+
+      <Modal
+        visible={searching}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setSearching(false)}
+      >
+        <SafeAreaProvider>
+          <ModalSafe>
+            {searching ? (
+              <SearchScreen
+                query={searchQuery}
+                onQuery={setSearchQuery}
+                onClose={() => setSearching(false)}
+                onOpenBet={(b) => {
+                  setSearching(false);
+                  setBackToSearch(true);
+                  setViewing(b.id);
                 }}
               />
             ) : null}
@@ -480,6 +528,18 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.brand + '55',
   },
   badge: { width: 38, height: 38 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  searchBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  searchIcon: { fontSize: 14 },
   tabBar: {
     flexDirection: 'row',
     backgroundColor: colors.surface,

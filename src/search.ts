@@ -1,5 +1,14 @@
 import { formatOdds } from './odds';
-import { Bet } from './types';
+import { Bet, PLAYER_STATS } from './types';
+
+/** Lower case, no accents, no apostrophes or (non-decimal) periods: "Ja'Marr St. Brown" -> "jamarr st brown". */
+export function fold(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/['’`]|\.(?!\d)/g, ''); // keep decimals: 249.5
+}
 
 /**
  * Everything on a ticket as searchable words: picks, every leg, players,
@@ -17,9 +26,13 @@ export function ticketSearchText(b: Bet): string {
     legs.map((l) => `${l.game?.away ?? b.game?.away ?? ''}@${l.game?.home ?? b.game?.home ?? ''}`),
   );
   const sameGame = n > 1 && (/\bsgp\b|same\s*game/i.test(b.pick) || (games.size === 1 && !games.has('@')));
+  const markets = [b.market, ...legs.map((l) => l.market)];
   const words = [
     b.pick,
     ...legs.map((l) => l.pick),
+    // Players and stats as the app read them (official spelling).
+    ...markets.map((m) => (m?.kind === 'player' ? `${m.player} ${PLAYER_STATS[m.stat] ?? ''}` : '')),
+    ...markets.map((m) => (m && 'team' in m && m.team ? m.team : '')),
     b.book,
     b.operator,
     b.sport,
@@ -45,20 +58,20 @@ export function ticketSearchText(b: Bet): string {
     new Date(`${b.date}T12:00:00`).toLocaleDateString('en-US', { month: 'long' }),
   ]
     .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
+    .join(' ');
+  const folded = fold(words);
   // Shorthand people type.
   const extra = [
-    /money\s*line|moneyline|\bml\b/.test(words) ? 'ml moneyline money line' : '',
-    /touchdown|\btds?\b/.test(words) ? 'td tds touchdown touchdowns anytime' : '',
-    /receiving|\brec\b/.test(words) ? 'rec receiving' : '',
-    /rushing|\brush\b/.test(words) ? 'rush rushing' : '',
-    /passing|\bpass\b/.test(words) ? 'pass passing' : '',
-    /\byards?\b|\byds\b/.test(words) ? 'yds yards yard' : '',
-    /\bover\b|\bo\d/.test(words) ? 'over' : '',
-    /\bunder\b|\bu\d/.test(words) ? 'under' : '',
+    /money\s*line|moneyline|\bml\b/.test(folded) ? 'ml moneyline money line' : '',
+    /touchdown|\btds?\b/.test(folded) ? 'td tds touchdown touchdowns anytime' : '',
+    /receiving|\brec\b/.test(folded) ? 'rec receiving' : '',
+    /rushing|\brush\b/.test(folded) ? 'rush rushing' : '',
+    /passing|\bpass\b/.test(folded) ? 'pass passing' : '',
+    /\byards?\b|\byds\b/.test(folded) ? 'yds yards yard' : '',
+    /\bover\b|\bo\d/.test(folded) ? 'over' : '',
+    /\bunder\b|\bu\d/.test(folded) ? 'under' : '',
   ].join(' ');
-  return `${words} ${extra}`;
+  return `${folded} ${extra}`;
 }
 
 /**
@@ -67,8 +80,7 @@ export function ticketSearchText(b: Bet): string {
  * so "3" finds 3-leg tickets but not +300.
  */
 export function matchesSearch(b: Bet, query: string): boolean {
-  const q = query
-    .toLowerCase()
+  const q = fold(query)
     .replace(/(\d+)\s*-?\s*legs?\b/g, '$1-leg')
     .replace(/same\s*game(\s*parlay)?/g, 'sgp')
     .trim();
